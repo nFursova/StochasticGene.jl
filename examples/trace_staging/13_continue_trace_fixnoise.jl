@@ -52,6 +52,26 @@ function resolve_data(path)
     error("trace folder not found: $path")
 end
 
+"""
+Block size and noise positions within one block of a classic hierarchical rate vector.
+Single-unit: rates then noise. Coupled (e.g. gior: promoter + hidden regime unit): each unit's
+rates followed by its noise, then the coupling strengths.
+"""
+function block_layout(spec)
+    tr, R, S, I, np = spec[:transitions], spec[:R], spec[:S], spec[:insertstep], spec[:noisepriors]
+    if spec[:G] isa Tuple
+        nr = [num_rates(tr[u], R[u], S[u], I[u]) for u in eachindex(R)]
+        nn = [length(np[u]) for u in eachindex(R)]
+        off = cumsum(vcat(0, (nr .+ nn)[1:end-1]))
+        noise = reduce(vcat, [collect(off[u]+nr[u]+1:off[u]+nr[u]+nn[u]) for u in eachindex(R)])
+        c = get(spec, :coupling, tuple())
+        return sum(nr) + sum(nn) + (isempty(c) ? 0 : length(c[2])), noise
+    end
+    n = num_rates(tr, R, S, I)
+    return n + length(np), collect(n+1:n+length(np))
+end
+datacond_label(d) = d isa AbstractString ? String(d) : String(first(d))
+
 specs = Dict{Symbol,Any}[]
 report = NamedTuple[]
 skipped = String[]
@@ -70,16 +90,14 @@ for f in sort(readdir(SRCDIR))
         error("$key: this is a shared-parameter (joint) run; use 15_continue_trace_joint_fixnoise.jl")
     (h isa Tuple && length(h) == 3) || error("$key: expected classic hierarchical=(nhyper, individual, fixed)")
     nhyper = Int(h[1]); individual = Int.(collect(h[2])); fixedind = h[3]
-    n = num_rates(spec[:transitions], spec[:R], spec[:S], spec[:insertstep])
-    nall = n + length(spec[:noisepriors])
-    noise = collect(n+1:nall)
+    nall, noise = block_layout(spec)
 
     lines = readlines(ratefile)
     hdr = split(lines[1], ',')
     rem(length(hdr), nall) == 0 || error("$key: $(length(hdr)) columns is not a multiple of block size $nall")
     nblocks = length(hdr) ÷ nall
     ntr = nblocks - nhyper
-    nload = length(StochasticGene.read_tracefiles(resolve_data(String(spec[:datapath])), String(spec[:datacond]), 1, -1, 3))
+    nload = length(StochasticGene.read_tracefiles(resolve_data(String(spec[:datapath])), datacond_label(spec[:datacond]), 1, -1, 3))
     nload == ntr || error("$key: rates file has $ntr trace blocks but $nload traces load from $(spec[:datapath])")
 
     # starting-rate file: noise columns of every block set to the chosen row in all four rows
@@ -139,7 +157,7 @@ for (spec, r) in zip(specs, report)
         (haskey(got, k) && got[k] == spec[k]) || push!(problems, "$(r.key): $k not as staged")
     end
     isempty(got[:hierarchical][2]) || push!(problems, "$(r.key): per-trace parameters still fitted")
-    any(i -> i > num_rates(got[:transitions], got[:R], got[:S], got[:insertstep]), got[:fittedparam]) &&
+    any(in(block_layout(got)[2]), got[:fittedparam]) &&
         push!(problems, "$(r.key): a noise parameter is still fitted")
 end
 isempty(problems) || error("staged specs are wrong, do not submit:\n  " * join(problems, "\n  "))

@@ -23,6 +23,14 @@
 #   topologies  none = linear 1<->2<->3
 #               cyc  = linear plus 3<->1 (fully reversible)
 #               kp   = 1<->2, 2->3, 3->1 (kinetic proofreading)
+#               gior = double-regime model (G=2 bases only, e.g. 2301gior): the promoter (unit 1,
+#                      G=2, the R/S/insertstep of the base) plus a HIDDEN 2-state regime unit
+#                      (unit 2, G=2, R=0, rates k_f, k_b). While the regime is in its high state,
+#                      R12 of the promoter (OFF->ON) is multiplied by (1 + gamma), gamma > 0.
+#                      Fitted as a coupled trace model (datatype tracejoint, only unit 1 observed);
+#                      k_f, k_b get the G-rate prior, gamma SG_GIOR_GAMMA=0.1 (CV SG_GIOR_GAMMA_CV=10).
+#   e.g. regular 2-state + hidden-unit versions:
+#        SG_BASES=2301,2302,2303,2401,2403,2404 SG_TOPOLOGIES=none,gior
 # SG_MODELS (full names, e.g. 3301kp,3441cyc) overrides the bases x topologies list.
 # Splicing is staged only with insertstep 1: with insertstep > 1, fit() resets S (reset_S) and
 # the splice rates never enter the likelihood. The script checks every model and refuses
@@ -88,6 +96,10 @@ const PRIORCV_EJECT = envfloat("SG_PRIORCV_EJECT", 0.25)
 const SPLICE_PRIOR = envfloat("SG_SPLICE_PRIOR", 0.05)
 const PRIORCV_SPLICE = envfloat("SG_PRIORCV_SPLICE", 0.2)
 const DECAY_PLACEHOLDER = 0.03165055618995184
+const GIOR_GAMMA = envfloat("SG_GIOR_GAMMA", 0.1)
+const GIOR_GAMMA_CV = envfloat("SG_GIOR_GAMMA_CV", 10.0)
+const GIOR_COUPLING = ((1, 2), [(2, 2, 1, 1)], [:activate])   # unit 2 state 2 -> unit 1 transition 1 (R12)
+const GIOR_REGIME = ([1, 2], [2, 1])                         # k_f (low->high), k_b (high->low)
 
 # Noise offsets past the last rate: 1 background mean, 2 background SD, 3 reporter mean, 4 reporter SD
 const NOISE_INDIVIDUAL = parse.(Int, csvlist("SG_NOISE_INDIVIDUAL", "1,3"))
@@ -116,9 +128,12 @@ function model_spec(name)
     m === nothing && error("model name must be GRSI<topology>, got $name")
     G, R, S, I = parse.(Int, m.captures[1:4])
     topo = isempty(m.captures[5]) ? "none" : m.captures[5]
-    haskey(TRANSITIONS, (G, topo)) || error("$name: no transitions for G=$G topology=$topo")
+    gior = topo == "gior"
+    gior && G != 2 && error("$name: gior models use a 2-state promoter (G=2)")
+    tkey = gior ? (2, "none") : (G, topo)
+    haskey(TRANSITIONS, tkey) || error("$name: no transitions for G=$G topology=$topo")
     1 <= I <= R || error("$name: insertstep must be in 1:R")
-    return (name="$(G)$(R)$(S)$(I)$(topo)", G=G, R=R, S=S, insertstep=I, transitions=TRANSITIONS[(G, topo)])
+    return (name="$(G)$(R)$(S)$(I)$(topo)", G=G, R=R, S=S, insertstep=I, transitions=TRANSITIONS[tkey], gior=gior)
 end
 
 const BASES = csvlist("SG_BASES", "3301,3302,3303,3401,3402,3403,3404,3331,3441")
@@ -132,10 +147,13 @@ nrates(m) = num_rates(m.transitions, m.R, m.S, m.insertstep)
 nsplice(m) = m.S == 0 ? 0 : min(m.S, m.R - m.insertstep + 1)
 
 # Rate positions (G | Initiate | Rshift_1..Rshift_{R-1} | Eject | splice | Decay | noise 1-4)
+# gior adds, after the promoter's noise: k_f, k_b, Eject, Decay of the hidden regime unit, then gamma.
 function layout(m)
     nt = length(m.transitions); n = nrates(m)
     (G=collect(1:nt), initiate=nt + 1, rshift=collect(nt+2:nt+m.R), eject=nt + 1 + m.R,
-     splice=collect(nt+2+m.R:nt+1+m.R+nsplice(m)), decay=n, noise=collect(n+1:n+4), n=n, nall=n + 4)
+     splice=collect(nt+2+m.R:nt+1+m.R+nsplice(m)), decay=n, noise=collect(n+1:n+4), n=n,
+     regime=m.gior ? collect(n+5:n+8) : Int[], gamma=m.gior ? n + 9 : 0,
+     nall=m.gior ? n + 9 : n + 4)
 end
 
 # Refuse splice rates that would never enter the likelihood (the reset_S / builder mismatch).
@@ -161,10 +179,15 @@ function priors(m, sample)
     mean[L.splice] .= SPLICE_PRIOR; cv[L.splice] .= PRIORCV_SPLICE
     mean[L.decay] = DECAY_PLACEHOLDER; cv[L.decay] = 0.1
     mean[L.noise] = NOISE_PRIORS[(sample, CONDITION)]; cv[L.noise] .= 0.1
+    if m.gior
+        mean[L.regime] = [PRIOR_G, PRIOR_G, 1.0, DECAY_PLACEHOLDER]   # Eject/Decay of R=0 unit: unused
+        cv[L.regime] = [PRIORCV_G, PRIORCV_G, 0.1, 0.1]
+        mean[L.gamma] = GIOR_GAMMA; cv[L.gamma] = GIOR_GAMMA_CV
+    end
     # Second hyperparameter block (population spread of the per-trace parameters), the
     # StochasticGene default values: 1.0 for rates, 0.1 for noise. Only the entries of the
     # per-trace parameters are fitted; their prior CV is 1.0 (weak).
-    hyper = vcat(fill(1.0, L.n), fill(0.1, 4))
+    hyper = vcat(fill(1.0, L.n), fill(0.1, 4), fill(1.0, L.nall - L.n - 4))
     return vcat(mean, hyper), vcat(cv, fill(1.0, L.nall))
 end
 
@@ -178,8 +201,22 @@ function fitted_and_ties(m)
                    isempty(L.splice) ? Int[] : [L.splice[1]])
     individual = L.n .+ NOISE_INDIVIDUAL
     shared_noise = L.n .+ NOISE_SHARED
-    fitted = sort(vcat(kinetic, shared_noise, individual))
+    regime = m.gior ? [L.regime[1], L.regime[2], L.gamma] : Int[]   # k_f, k_b, gamma
+    fitted = sort(vcat(kinetic, shared_noise, individual, regime))
     return fitted, Tuple(ties), individual
+end
+
+# Per-parameter proposal CVs for coupled (gior) runs. StochasticGene's split CVs
+# (propcv_rate / propcv_noise) do not recognise per-trace noise parameters of COUPLED
+# hierarchical models (block size taken as 0), so every per-trace noise mean would get the rate
+# CV and nothing is accepted. The vector follows the sampled-parameter order of the classic
+# hierarchy: fitted block-1 parameters, then the hyper copies of the per-trace parameters, then
+# one copy per trace.
+function proposal_vector(m, sample)
+    L = layout(m)
+    fitted, _, individual = fitted_and_ties(m)
+    first = [i in L.noise ? PROPCV_NOISE : PROPCV_RATE for i in sort(union(fitted, individual))]
+    return vcat(first, fill(PROPCV_NOISE, length(individual) * (1 + NTRACES[sample])))
 end
 
 function resolve_data(path)
@@ -200,7 +237,7 @@ const TRACE_SPECS = [(unit=1, interval=INTERVAL, start=1.0, t_end=-1.0, zeromedi
 function run_row(m, sample)
     pm, pcv = priors(m, sample)
     fitted, ties, individual = fitted_and_ties(m)
-    return (
+    row = (
         root=ROOT,
         key="$(sample)-tr-$(m.name)-$(CONDITION)",
         datatype="trace",
@@ -226,6 +263,15 @@ function run_row(m, sample)
         maxtime=MAXTIME, temp=1.0, burst=false, writesamples=WRITESAMPLES,
         propcv=PROPCV_RATE, propcv_rate=PROPCV_RATE, propcv_noise=PROPCV_NOISE,
     )
+    m.gior || return row
+    return merge(row, (
+        datatype="tracejoint", datacond=[CONDITION],
+        G=(2, 2), R=(m.R, 0), S=(m.S, 0), insertstep=(m.insertstep, 1),
+        transitions=(m.transitions, GIOR_REGIME), coupling=GIOR_COUPLING,
+        noisepriors=(NOISE_PRIORS[(sample, CONDITION)], Float64[]),
+        probfn=(prob_Gaussian, prob_Gaussian),
+        propcv=proposal_vector(m, sample), propcv_rate=0.0, propcv_noise=0.0,
+    ))
 end
 
 foreach(check_splice_live, MODELS)

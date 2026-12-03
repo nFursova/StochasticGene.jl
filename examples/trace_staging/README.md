@@ -69,6 +69,24 @@ export SG_FROM=trace-separate-enhancer-noise-$SG_TAG
 julia --project="$SG_PROJECT" scripts/13_continue_trace_fixnoise.jl     # SG_INTO defaults to $SG_FROM-fixnoise-24h
 ```
 
+## 2-state models with a hidden regime unit (gior)
+
+Topology `gior` (G=2 bases only): the promoter plus a hidden 2-state regime unit whose high
+state multiplies R12 (OFF->ON) by (1 + gamma). Same data, priors, per-trace noise and stage B as
+the other models. Regular and hidden-unit versions side by side:
+
+```bash
+export SG_TAG=$(date +%F)-2state
+SG_BASES=2301,2302,2303,2401,2403,2404 SG_TOPOLOGIES=none,gior \
+  julia --project="$SG_PROJECT" scripts/12_stage_trace_separate_noise.jl
+# after the 12 h runs (stage B handles the coupled gior runs too):
+SG_FROM=trace-separate-enhancer-noise-$SG_TAG julia --project="$SG_PROJECT" scripts/13_continue_trace_fixnoise.jl
+```
+
+The gior runs carry an explicit per-parameter proposal-CV vector: StochasticGene's
+`propcv_rate`/`propcv_noise` split does not recognise per-trace noise of coupled hierarchical
+models, which otherwise gives 0% acceptance. Tested on StochasticGene 2.2.0.
+
 ## Free Rshift rates
 
 `SG_TIE_RSHIFT=false` fits every Rshift rate separately in all three staging scripts (12, 12_gene,
