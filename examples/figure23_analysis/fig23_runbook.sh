@@ -210,4 +210,4 @@ ls -lh $SG_ROOT/results/$TASK1/fig23_fit_table.csv \
 # Reading the long table in R:
 #   d <- data.table::fread("results/<task folder>/fig23_sim/fig23_long_task2A.csv.gz")
 #   per-cell OFF CV:  d[statistic == "off_cv"]
-#   individual dwells: d[statistic == "dwell" & observable == "off" & censored == FALSE]
+#   individual dwells: d[statistic == "dwell" & observable == "off"]   (add & censored == FALSE for uncensored only)

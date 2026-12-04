@@ -73,8 +73,9 @@ B. Trace fits (dwells of the decoded experiment vs the decoded simulations, 24_s
 ---------------------------------------------------------------------------------------------------------------
 For every finished key of <RESULTFOLDER>/fig23_sim (<key>/meta_<key>.toml and rows_<key>.csv.gz; joint keys as
 their <key>-<sample> folders) the individual dwells (statistic dwell) are streamed from rows_<key>.csv.gz
-(gzip -dc). Only UNCENSORED dwells are used (censored = false; dwells touching the first or last frame are
-dropped, as in the pdf/cdf/survival rows of 24). Dwell lengths are binned on the one-frame grid k = 1..K,
+(gzip -dc). All dwells are used, censored ones (touching the first or last frame) included, as in the
+pdf/cdf/survival rows of 24 and in the dwell-time histograms (SG_DWELL_INCLUDE_CENSORED=false: uncensored
+only). The simulations have the same trace lengths, so they are censored like the data. Dwell lengths are binned on the one-frame grid k = 1..K,
 k = round(minutes / interval), K = the longest trace (meta frames_max). ON and OFF are treated separately.
 Notation, for one dwell type: n_k = experimental (source experimental, sim 0 = Viterbi-decoded experimental
 traces) dwells of k frames, N = sum_k n_k; m_sk = sim_decoded dwells of k frames in simulation s = 1..S
@@ -107,7 +108,7 @@ Written into <simdir>/dwell_report/ (<simdir> = <RESULTFOLDER>/fig23_sim):
   trace_dwell_fits.csv  one row per key:
     folder, task, key, source_key (the fit key; differs for joint keys), condition, sample, joint, dataset, model,
     config, topology, ntraces, nsim, n_params, n_params_source, events_ON_exp, events_OFF_exp, censored_ON_exp,
-    censored_OFF_exp (dropped censored experimental dwells), mean_events_ON_sim, mean_events_OFF_sim (M / S),
+    censored_OFF_exp (censored experimental dwells; included unless SG_DWELL_INCLUDE_CENSORED=false), mean_events_ON_sim, mean_events_OFF_sim (M / S),
     LL_ON, LL_OFF, LL, LL_per_event, LL_per_event_ON, LL_per_event_OFF, AIC_sim, delta_AIC_sim, rank_AIC_sim,
     n_models, KS_ON, KS_OFF, p_KS_ON, p_KS_OFF, p_LL_ON, p_LL_OFF, nsim_used_ON, nsim_used_OFF (S'),
     coverage_ON, coverage_OFF, coverage_bins_ON, coverage_bins_OFF, KS_truth_ON, KS_truth_OFF,

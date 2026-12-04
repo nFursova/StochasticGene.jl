@@ -35,7 +35,7 @@
 #   5. ON/OFF dwell times (ON = reporter count of the observed unit > 0; one frame resolution,
 #      minutes) from the simulated truth, the decoded simulations and the decoded experimental traces:
 #      every dwell with its cell and a censored flag (dwell touching the first or last frame); PDF,
-#      CDF, survival over uncensored dwells (SG_DWELL_INCLUDE_CENSORED=true to include censored) on a
+#      CDF, survival over all dwells, censored included (SG_DWELL_INCLUDE_CENSORED=false: uncensored only), on a
 #      one-frame grid out to the longest trace; per-cell ON fraction, mean reporter count, OFF-time CV
 #      and number of dwells. Model theory: the ON/OFF dwell PDFs of 05_postprocess.jl's onoff step
 #      (StochasticGene.write_ONOFFhistograms, continuous time, one bin per frame; hidden-unit models:
@@ -81,7 +81,7 @@
 #   SG_TASK                task label in the table                     [result folder name]
 #   SG_OUTDIR              output folder                               [<RESULTFOLDER>/fig23_sim]
 #   SG_SEED                base seed (per key and sim seeds derive)    [20261204]
-#   SG_DWELL_INCLUDE_CENSORED  censored dwells in pdf/cdf/survival     [false]
+#   SG_DWELL_INCLUDE_CENSORED  censored dwells in pdf/cdf/survival     [true]
 #   SG_PLANNED_3PRIME / SG_PLANNED_5PRIME / SG_PLANNED_FRAMES          [137 / 145 / 216]
 #   SG_WRITE_TRACES        write traces_<key>.csv.gz (needed by FCS)   [true]
 #   SG_GZIP                gzip the long files (needs gzip on PATH)    [true]
@@ -122,7 +122,7 @@ RATETYPE in ("ml", "mean", "median", "last") || error("SG_RATETYPE must be ml, m
 const ONLY = csvlist("SG_ONLY", "")
 const EXACT_KEYS = csvlist("SG_KEYS", "")
 const SEED = envint("SG_SEED", 20261204)
-const INCLUDE_CENSORED = envbool("SG_DWELL_INCLUDE_CENSORED", false)
+const INCLUDE_CENSORED = envbool("SG_DWELL_INCLUDE_CENSORED", true)
 const PLANNED = Dict("3Prime" => envint("SG_PLANNED_3PRIME", 137), "5Prime" => envint("SG_PLANNED_5PRIME", 145))
 const PLANNED_FRAMES = envint("SG_PLANNED_FRAMES", 216)
 const WRITE_TRACES = envbool("SG_WRITE_TRACES", true)
@@ -302,7 +302,7 @@ Writes dwell rows, per-cell on_fraction / mean_reporters / off_cv / n_dwell, poo
 on the one-frame grid 1..K (minutes k*dt), and pooled on_fraction / mean_reporters / off_cv / n_dwell.
 """
 function dwell_rows!(io, ctx, sim, source, reporters::Vector{Vector{Int}}, dt, K)
-    pooled = Dict(true => Int[], false => Int[])        # uncensored (or all) dwell lengths in frames
+    pooled = Dict(true => Int[], false => Int[])        # all (or only uncensored) dwell lengths in frames
     nframes_total = 0; non = 0; nrep = 0
     for (cell, rep) in enumerate(reporters)
         on = rep .> 0

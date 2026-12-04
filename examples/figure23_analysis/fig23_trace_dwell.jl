@@ -10,6 +10,9 @@ const TD_STATS = StochasticGene.Statistics
 const TD_PSEUDO = 0.5           # pseudocount per one-frame bin of the pooled simulated pmf
 const TD_SURVMIN = 1e-3         # band coverage: bins where the pooled simulated survival exceeds this
 const TD_DTTYPES = ("ON", "OFF")
+# Censored dwells (touching the first or last frame) are used by default, like every run in the dwell-time
+# histograms; the simulations have the same trace lengths, so they are censored in the same way.
+const TD_INCLUDE_CENSORED = envbool("SG_DWELL_INCLUDE_CENSORED", true)
 
 """(simdir, resultdir) of a trace-fit folder: <dir>/fig23_sim, or <dir> itself when it holds per-key output
 folders (<key>/meta_<key>.toml), e.g. a fig23_sim folder or an SG_OUTDIR of 24. `nothing` otherwise."""
@@ -91,7 +94,7 @@ function n_params_of(fittable, resultdirs, source_key)
     return NaN, "NA"
 end
 
-"""Uncensored dwell counts in one-frame bins 1..K, streamed from a rows file (gzip -dc for .gz):
+"""Dwell counts (censored included unless SG_DWELL_INCLUDE_CENSORED=false) in one-frame bins 1..K, streamed from a rows file (gzip -dc for .gz):
 experimental (sim 0) as a K-vector, sim_decoded and sim_truth as K x nsim matrices, per dwell type."""
 function read_dwell_counts(file, K, dt, nsim)
     expc = Dict(t => zeros(Int, K) for t in TD_DTTYPES)
@@ -113,7 +116,7 @@ function read_dwell_counts(file, K, dt, nsim)
         dttype = f[9] == "on" ? "ON" : f[9] == "off" ? "OFF" : continue
         if f[13] == "true"
             f[8] == "experimental" && (ncens[dttype] += 1)
-            continue
+            TD_INCLUDE_CENSORED || continue
         end
         k = round(Int, parse(Float64, f[12]) / dt)
         if !(1 <= k <= K)
@@ -128,7 +131,7 @@ function read_dwell_counts(file, K, dt, nsim)
             (src == "sim_decoded" ? dec : tru)[dttype][k, s] += 1
         end
     end
-    nout > 0 && println("  $(basename(file)): $nout uncensored dwells longer than $K frames ignored")
+    nout > 0 && println("  $(basename(file)): $nout dwells longer than $K frames ignored")
     return expc, dec, tru, ncens
 end
 

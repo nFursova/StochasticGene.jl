@@ -41,7 +41,8 @@ Columns: `task, condition, sample, model, key, sim, cell, source, observable, st
 - Individual dwells: `statistic = dwell`, `observable = on/off`, `x` = the dwell index within the cell,
   `value` = minutes, and `censored` is true when the dwell touches the first or last frame.
 - ON means reporter count > 0.
-- Distributions: `pdf`, `cdf` and `survival` (uncensored dwells, one-frame bins).
+- Distributions: `pdf`, `cdf` and `survival` (all dwells, censored included, one-frame bins;
+  `SG_DWELL_INCLUDE_CENSORED=false` for uncensored only).
 - Per-cell statistics: `off_cv`, `on_fraction`, `mean_reporters`, `n_dwell`.
 - AUROC: `auroc`.
 - FCS: `G` (with `G_se` for the experimental data) for the `reporter`, `binary` and `signal` observables.
