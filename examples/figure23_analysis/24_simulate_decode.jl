@@ -781,6 +781,24 @@ function prepare_key(key, dir)
     interval = Float64(data.interval)
     isapprox(interval, INTERVAL; rtol=1e-6) || @warn "$key was fitted at $interval min/frame, not $INTERVAL"
     setup = model_setup(model, length(loaded), interval)
+    # [review] Shared noise offsets (SG_NOISE_SHARED, default 2 and 4 = noise SDs): when FITTED (Task 1)
+    # StochasticGene's prepare_rates copies the population value into every trace (the trace-block
+    # columns of the rates file keep their starting values); when FROZEN (Task 2A/2B) the likelihood
+    # takes each trace block's own column. setup.noise follows the package in both cases (verified:
+    # per-trace log-likelihood == StochasticGene's to 1e-13). Warn if a frozen shared offset differs
+    # between trace blocks and the population block (e.g. an init file made by copying every block as
+    # is): the simulation then follows the fit's likelihood, i.e. the trace-block values.
+    if h isa Tuple && length(h) == 3
+        bl = length(r) ÷ (Int(h[1]) + length(loaded))
+        nr1 = model.nrates isa AbstractVector ? Int(model.nrates[1]) : Int(model.nrates)
+        for p in NOISE_SHARED, i in eachindex(loaded)
+            pop = r[nr1+p]; blk = r[(Int(h[1]) + i - 1) * bl + nr1 + p]
+            if !isapprox(setup.noise[i][p], pop; rtol=1e-9, atol=1e-12)
+                @warn "$key: noise offset $p of trace $i is $(setup.noise[i][p]) (trace block; not fitted in this run), population block has $pop"
+                break
+            end
+        end
+    end
     rawinfo = raw_traces(spec, dp, loaded)
     sm = rawinfo isa AbstractString ? nothing : rawinfo
     sample = pk === nothing ? basename(dp) : pk.sample

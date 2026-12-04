@@ -81,12 +81,13 @@ def ranking_page(group, title):
     ax.set_xlabel("delta AIC + 1 (log scale; dotted = delta AIC 2, dashed = 10)")
     for yi, (_, row) in zip(y, group.iterrows()):
         flag = "  not converged" if row["max_rhat"] > 1.1 else ""
-        ax.text(1.03, yi, f'dAIC {row["delta_AIC"]:8.1f}   w {row["weight"]:.2f}   KS ON {row["KS_ON"]:.3f}   '
+        dwaic = f'   dWAIC {row["delta_WAIC"]:8.1f}' if "delta_WAIC" in row and pd.notna(row["delta_WAIC"]) else ""
+        ax.text(1.03, yi, f'dAIC {row["delta_AIC"]:8.1f}{dwaic}   w {row["weight"]:.2f}   KS ON {row["KS_ON"]:.3f}   '
                 f'KS OFF {row["KS_OFF"]:.3f}   Rhat {row["max_rhat"]:.2f}   k {row["parameters"]}{flag}',
                 va="center", fontsize=7, family="monospace", transform=ax.get_yaxis_transform())
     events = f'{group["events_ON"].iloc[0]:.0f} ON and {group["events_OFF"].iloc[0]:.0f} OFF events'
     ax.set_title(f"{title}: models ranked by AIC ({events})", fontsize=10, loc="left")
-    fig.subplots_adjust(left=0.17, right=0.47)
+    fig.subplots_adjust(left=0.17, right=0.42)
     return fig
 
 

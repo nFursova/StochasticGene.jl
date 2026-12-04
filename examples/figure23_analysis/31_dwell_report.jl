@@ -48,9 +48,13 @@ resultdir_of(folder) = isabspath(folder) ? folder : joinpath(ROOT, "results", fo
 "Keys of the finished fits of a folder: info_<key>.jld2 together with rates_<key>.txt."
 function finished_keys(resultdir)
     isdir(resultdir) || error("results folder not found: $resultdir")
-    keys = sort([String(m[1]) for m in (match(r"^info_(.+)\.jld2$", f) for f in readdir(resultdir))
-                 if m !== nothing && isfile(joinpath(resultdir, "rates_$(m[1]).txt"))])
-    isempty(keys) && error("no finished fits (info_<key>.jld2 with rates_<key>.txt) in $resultdir")
+    staged = [String(m[1]) for m in (match(r"^info_(.+)\.jld2$", f) for f in readdir(resultdir)) if m !== nothing]
+    keys = sort([k for k in staged if isfile(joinpath(resultdir, "rates_$k.txt"))])
+    # review fix: a folder without finished fits used to abort the whole multi-folder report (error);
+    # now it is reported and skipped, and staged-but-unfinished fits are counted.
+    length(keys) < length(staged) &&
+        println("$resultdir: $(length(staged) - length(keys)) of $(length(staged)) staged fits have no rates file yet (unfinished), skipped")
+    isempty(keys) && println("$resultdir: no finished fits (info_<key>.jld2 with rates_<key>.txt), folder skipped")
     return keys
 end
 
@@ -154,20 +158,22 @@ for F in FOLDERS
             println("skip $key: not a dwell-time fit (datatype $(get(spec, :datatype, "?")))")
             continue
         end
-        local data, model, rml
+        local data, model, rml, param, ll, predicted
         try
             data, model, rml = data_and_model(F.dir, key, spec)
+            # review fix: evaluation moved inside the try, so one fit that cannot be evaluated is skipped
+            # instead of aborting the report of every folder
+            param = StochasticGene.get_param(model)
+            ll = StochasticGene.loglikelihood(param, data, model)[1]
+            predicted = StochasticGene.predictedfn(param, data, model)
+            length(predicted) == sum(length, data.DwellTimes) ||
+                error("$key: $(length(predicted)) predicted bins for $(sum(length, data.DwellTimes)) data bins")
         catch err
-            println("skip $key: could not rebuild the fit: ", sprint(showerror, err))
+            println("skip $key: could not rebuild or evaluate the fit: ", sprint(showerror, err))
             continue
         end
-        param = StochasticGene.get_param(model)
-        ll = StochasticGene.loglikelihood(param, data, model)[1]
-        predicted = StochasticGene.predictedfn(param, data, model)
         events, ks = Dict{String,Float64}(), Dict{String,Float64}()
         start = 1
-        length(predicted) == sum(length, data.DwellTimes) ||
-            error("$key: $(length(predicted)) predicted bins for $(sum(length, data.DwellTimes)) data bins")
         for (i, dttype) in enumerate(data.DTtypes)
             counts = Float64.(data.DwellTimes[i])
             p = Float64.(predicted[start:start+length(counts)-1])

@@ -105,6 +105,11 @@ process_key <- function(dir) {
       x = x, value = value, censored = NA, stringsAsFactors = FALSE)
   }
   set.seed(20261106)
+  # [review fix] one set of bootstrap selections over the experimental traces, shared by every
+  # observable (reporter, binary, signal), exactly as 0_experimental.R draws `selections` once and
+  # reuses it for all curves (paired-trace bootstrap). Previously redrawn per observable.
+  n.exp <- length(unique(tr$cell[by.sim[["0"]]]))
+  selections <- replicate(B, sample(seq_len(n.exp), n.exp, replace = TRUE), simplify = FALSE)
   for (s in sims) {
     idx <- by.sim[[as.character(s)]]
     cells <- split(idx, tr$cell[idx])
@@ -128,8 +133,7 @@ process_key <- function(dir) {
         if (is.null(avg)) { cat(key, ": no valid curves for sim", s, src, obs, "\n"); next }
         add(s, src, obs, "G", avg$lag_s / 60, avg$Gn_mean)
         if (s == 0) {
-          n <- length(curves)
-          selections <- replicate(B, sample(seq_len(n), n, replace = TRUE), simplify = FALSE)
+          if (length(curves) != n.exp) stop(key, ": experimental curve count ", length(curves), " != ", n.exp)
           boots <- vapply(selections, function(pick) {
             b <- env$coulon_average(curves[pick])
             b$Gn_mean[match(avg$lag_s, b$lag_s)]
