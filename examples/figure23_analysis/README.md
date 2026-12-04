@@ -68,5 +68,7 @@ Columns: `task, condition, sample, model, key, sim, cell, source, observable, st
   order and with trace-fit labels (e.g. dwell `Rate1_12`, the hidden k_f, is trace `Rate2_12`; dwell
   `Initiate2` is trace `Initiate1`); the trace noise parameters are listed with empty values.
 - **Dwell times of the trace fits:** `31_dwell_report.jl <task folder>` compares the dwells of the decoded
-  experimental traces with those of the decoded simulations (same decoder, trace lengths, censoring). Each model
+  experimental traces with those of the decoded simulations (same decoder, trace lengths, censoring). The
+  experimental curves carry a 95% band from a cell bootstrap (1000 replicates, seed 1234, as in your R scripts);
+  the dwell-fit histograms have no cell identity, so their band resamples dwells. Each model
   decodes the experiment itself, so the experimental dwell counts can differ slightly between models.

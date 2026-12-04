@@ -13,6 +13,75 @@ const TD_DTTYPES = ("ON", "OFF")
 # Censored dwells (touching the first or last frame) are used by default, like every run in the dwell-time
 # histograms; the simulations have the same trace lengths, so they are censored in the same way.
 const TD_INCLUDE_CENSORED = envbool("SG_DWELL_INCLUDE_CENSORED", true)
+# 95% bootstrap band of the experimental curves, as in your R plotting scripts: trace fits resample CELLS
+# (the dwells of one cell are not independent); dwell-time histograms carry no cell identity, so they
+# resample individual dwells. Pointwise 2.5 / 97.5% quantiles, fixed seed.
+const TD_BOOT = envint("SG_EXP_BOOT", 1000)
+const TD_BOOT_SEED = envint("SG_EXP_BOOT_SEED", 1234)
+using Random
+
+"pdf, cdf, survival (in this bin or later) of a count vector; NaN when empty."
+function boot_curves!(P, Cc, Sv, b, tot)
+    n = sum(tot)
+    if n > 0
+        p = tot ./ n
+        P[:, b] = p; Cc[:, b] = cumsum(p); Sv[:, b] = reverse(cumsum(reverse(p)))
+    else
+        P[:, b] .= NaN; Cc[:, b] .= NaN; Sv[:, b] .= NaN
+    end
+end
+
+"Pointwise 2.5% and 97.5% quantiles over the finite bootstrap replicates (columns)."
+function boot_quantiles(X)
+    K = size(X, 1)
+    lo, hi = fill(NaN, K), fill(NaN, K)
+    for k in 1:K
+        v = filter(isfinite, X[k, :])
+        isempty(v) && continue
+        lo[k] = TD_STATS.quantile(v, 0.025); hi[k] = TD_STATS.quantile(v, 0.975)
+    end
+    lo, hi
+end
+
+"""Cell bootstrap: `C` is K x cells (dwell counts of each cell in one-frame bins); cells without a dwell of
+this type are left out (as split(durations, Track) in the R scripts). Returns ((lo, hi) of pdf, cdf, survival)."""
+function boot_band_cells(C::AbstractMatrix{<:Real}; B=TD_BOOT, seed=TD_BOOT_SEED)
+    K = size(C, 1)
+    cols = [j for j in axes(C, 2) if sum(@view C[:, j]) > 0]
+    U = length(cols)
+    (U == 0 || B < 2) && return ntuple(_ -> (fill(NaN, K), fill(NaN, K)), 3)
+    rng = MersenneTwister(seed)
+    P, Cc, Sv = (Matrix{Float64}(undef, K, B) for _ in 1:3)
+    tot = zeros(K)
+    for b in 1:B
+        fill!(tot, 0.0)
+        for _ in 1:U
+            @views tot .+= C[:, cols[rand(rng, 1:U)]]
+        end
+        boot_curves!(P, Cc, Sv, b, tot)
+    end
+    (boot_quantiles(P), boot_quantiles(Cc), boot_quantiles(Sv))
+end
+
+"Dwell bootstrap of a histogram (counts per bin): N dwells resampled with replacement."
+function boot_band_hist(counts::AbstractVector{<:Real}; B=TD_BOOT, seed=TD_BOOT_SEED)
+    K = length(counts)
+    c = round.(Int, counts)
+    N = sum(c)
+    (N == 0 || B < 2) && return ntuple(_ -> (fill(NaN, K), fill(NaN, K)), 3)
+    cum = cumsum(c)
+    rng = MersenneTwister(seed)
+    P, Cc, Sv = (Matrix{Float64}(undef, K, B) for _ in 1:3)
+    tot = zeros(K)
+    for b in 1:B
+        fill!(tot, 0.0)
+        for _ in 1:N
+            tot[searchsortedfirst(cum, rand(rng, 1:N))] += 1
+        end
+        boot_curves!(P, Cc, Sv, b, tot)
+    end
+    (boot_quantiles(P), boot_quantiles(Cc), boot_quantiles(Sv))
+end
 
 """(simdir, resultdir) of a trace-fit folder: <dir>/fig23_sim, or <dir> itself when it holds per-key output
 folders (<key>/meta_<key>.toml), e.g. a fig23_sim folder or an SG_OUTDIR of 24. `nothing` otherwise."""
@@ -98,6 +167,7 @@ end
 experimental (sim 0) as a K-vector, sim_decoded and sim_truth as K x nsim matrices, per dwell type."""
 function read_dwell_counts(file, K, dt, nsim)
     expc = Dict(t => zeros(Int, K) for t in TD_DTTYPES)
+    expcell = Dict(t => Dict{String,Vector{Int}}() for t in TD_DTTYPES)   # experimental counts per cell
     dec = Dict(t => zeros(Int, K, nsim) for t in TD_DTTYPES)
     tru = Dict(t => zeros(Int, K, nsim) for t in TD_DTTYPES)
     ncens = Dict(t => 0 for t in TD_DTTYPES)
@@ -125,6 +195,7 @@ function read_dwell_counts(file, K, dt, nsim)
         src = f[8]
         if src == "experimental"
             expc[dttype][k] += 1
+            get!(() -> zeros(Int, K), expcell[dttype], String(f[7]))[k] += 1
         elseif src == "sim_decoded" || src == "sim_truth"
             s = parse(Int, f[6])
             1 <= s <= nsim || error("$file: sim $s outside 1:$nsim")
@@ -132,7 +203,8 @@ function read_dwell_counts(file, K, dt, nsim)
         end
     end
     nout > 0 && println("  $(basename(file)): $nout dwells longer than $K frames ignored")
-    return expc, dec, tru, ncens
+    cellmat = Dict(t => (isempty(expcell[t]) ? zeros(Int, K, 0) : reduce(hcat, values(expcell[t]))) for t in TD_DTTYPES)
+    return expc, dec, tru, ncens, cellmat
 end
 
 pdf_cdf_surv(c::AbstractVector) = (n = sum(c); p = n > 0 ? c ./ n : fill(NaN, length(c));
@@ -216,8 +288,9 @@ function trace_dwell_report(folders; quiet=false)
             catch err
                 println("skip $key: ", sprint(showerror, err)); continue
             end
-            expc, dec, tru, ncens = counts
+            expc, dec, tru, ncens, cellmat = counts
             met = Dict(t => dwell_metrics(expc[t], dec[t], tru[t]) for t in TD_DTTYPES)
+            eband = Dict(t => boot_band_cells(cellmat[t]) for t in TD_DTTYPES)   # experimental 95% cell bootstrap
             source_key = string(get(meta, "source_key", key))
             resultdirs = unique(filter(!isempty, [dirs.resultdir, string(get(meta, "resultfolder", ""))]))
             np, npsrc = n_params_of(fittable, resultdirs, source_key)
@@ -244,7 +317,9 @@ function trace_dwell_report(folders; quiet=false)
                         M.band[2][1][k], M.band[2][2][k], M.band[2][3][k],
                         M.band[3][1][k], M.band[3][2][k], M.band[3][3][k],
                         M.pooled[1][k], M.pooled[2][k], M.pooled[3][k],
-                        M.truth[1][k], M.truth[2][k], M.truth[3][k])
+                        M.truth[1][k], M.truth[2][k], M.truth[3][k],
+                        eband[t][1][1][k], eband[t][1][2][k], eband[t][2][1][k], eband[t][2][2][k],
+                        eband[t][3][1][k], eband[t][3][2][k])
                 push!(dists, join((csv(F.folder), csv(key), t, csv(k * dt), csv.(vals)...), ','))
             end
             quiet || println(rpad(key, 44), " LL ", lpad(round(LL; digits=2), 10), "  AIC_sim ", lpad(round(-2LL + 2np; digits=1), 9),
@@ -292,7 +367,8 @@ function trace_dwell_report(folders; quiet=false)
             println(io, "folder,key,dttype,time,exp_pdf,exp_cdf,exp_survival,",
                     "sim_mean_pdf,sim_q025_pdf,sim_q975_pdf,sim_mean_cdf,sim_q025_cdf,sim_q975_cdf,",
                     "sim_mean_survival,sim_q025_survival,sim_q975_survival,",
-                    "pooled_pdf,pooled_cdf,pooled_survival,truth_pdf,truth_cdf,truth_survival")
+                    "pooled_pdf,pooled_cdf,pooled_survival,truth_pdf,truth_cdf,truth_survival,",
+                    "exp_q025_pdf,exp_q975_pdf,exp_q025_cdf,exp_q975_cdf,exp_q025_survival,exp_q975_survival")
             foreach(l -> println(io, l), dists)
         end
         println("wrote ", joinpath(out, "trace_dwell_fits.csv"), " (", length(rows), " keys) and trace_dwell_distributions.csv")

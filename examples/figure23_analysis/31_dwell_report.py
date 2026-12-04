@@ -274,6 +274,20 @@ def xmax_of(t, *pdfs):
     return t[shown_any].max() if shown_any.any() else t.max()
 
 
+def draw_exp_band(ax, t, dd, prefix, kind, label):
+    """95% bootstrap band of the experimental curve (columns <prefix>_q025_<kind>, <prefix>_q975_<kind>)."""
+    lo_c, hi_c = f"{prefix}_q025_{kind}", f"{prefix}_q975_{kind}"
+    if lo_c not in dd.columns or dd[lo_c].isna().all():
+        return
+    lo, hi = dd[lo_c].to_numpy(float), dd[hi_c].to_numpy(float)
+    if kind != "cdf":
+        floor = 1e-5 * np.nanmax(hi) if np.isfinite(hi).any() else 0.0
+        show = hi > floor
+        lo = np.where(show, np.maximum(lo, floor), np.nan)
+        hi = np.where(show, hi, np.nan)
+    ax.fill_between(t, lo, hi, color=DATA, alpha=0.18, lw=0, label=label, zorder=0)
+
+
 def draw_dwell_block(axes, payload):
     d = payload
     for r, dttype in enumerate(["ON", "OFF"]):
@@ -287,6 +301,7 @@ def draw_dwell_block(axes, payload):
             y_d, y_m = dd[dcol].to_numpy(), dd[mcol].to_numpy()
             if kind != "cdf":
                 y_d, y_m = logmask(y_d), logmask(y_m)
+            draw_exp_band(ax, dd["time"].to_numpy(), dd, "data", kind, "data, 95% bootstrap (dwells)")
             ax.plot(dd["time"], y_d, "o", ms=2.8, color=DATA, label="data (histogram)", zorder=5)
             ax.plot(dd["time"], y_m, color=MODEL, lw=1.6, label="fitted model", zorder=4)
             style_axis(ax, kind, dttype, "dwell time (histogram units)")
@@ -304,8 +319,8 @@ def dwell_model_pages(group, dists, title):
              f'Rhat {fit["max_rhat"]:.2f}   k {fit["parameters"]}{flag}')
         blocks.append((t, d))
     yield from model_pages(blocks, draw_dwell_block,
-                       f"DWELL-TIME FITS. {title}: experimental histogram (points) vs fitted model (line), "
-                       f"ordered by delta AIC")
+                       f"DWELL-TIME FITS. {title}: experimental histogram (points, grey = 95% dwell bootstrap) vs "
+                       f"fitted model (line), ordered by delta AIC")
 
 
 def draw_trace_block(axes, payload):
@@ -332,6 +347,7 @@ def draw_trace_block(axes, payload):
             ax.fill_between(t, lo, hi, color=SIM, alpha=0.22, lw=0, label="decoded sims, 95% band", zorder=1)
             ax.plot(t, mean, color=SIM, lw=1.6, label="decoded sims, mean", zorder=3)
             ax.plot(t, tr, color=TRUTH, lw=0.8, ls="--", label="simulated truth", zorder=2)
+            draw_exp_band(ax, t, dd, "exp", kind, "experiment, 95% bootstrap (cells)")
             ax.plot(t, e, "o", ms=2.8, color=DATA, label="decoded experiment", zorder=5)
             if kind != "cdf":
                 vals = np.concatenate([v[np.isfinite(v)] for v in (e, mean)])
@@ -359,8 +375,8 @@ def trace_model_pages(group, dists, title):
              f'trace-fit dAIC {fmt(fit["trace_delta_AIC"], ".1f")}{conv}')
         blocks.append((t, d))
     yield from model_pages(blocks, draw_trace_block,
-                       f"TRACE FITS. {title}: decoded experimental dwells (points) vs decoded simulations "
-                       f"(mean, 95% band), simulated truth dashed; ordered by delta AIC_sim")
+                       f"TRACE FITS. {title}: decoded experiment (points; grey: 95% cell bootstrap) vs decoded "
+                       f"sims (blue: mean, 95% band); by delta AIC_sim")
 
 
 def trace_ranking_page(group, title):

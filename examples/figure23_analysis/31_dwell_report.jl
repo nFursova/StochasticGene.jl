@@ -43,7 +43,9 @@ Written into <RESULTFOLDER>/dwelltime_report/:
     loglik_measures (largest log-likelihood recorded by the sampler; equals loglik up to rounding)
     data (the histogram files), rates_ml (all ML rates, ';'-separated, tied rates included)
   distributions.csv  one row per fit, dwell type and bin:
-    folder, key, dttype, time, data_pdf, model_pdf, data_cdf, model_cdf, data_survival, model_survival
+    folder, key, dttype, time, data_pdf, model_pdf, data_cdf, model_cdf, data_survival, model_survival,
+    data_q025_<s>, data_q975_<s> for <s> = pdf, cdf, survival: 95% band of the data, bootstrap over individual
+    dwells (the histograms have no cell identity; SG_EXP_BOOT replicates [1000], SG_EXP_BOOT_SEED [1234])
     (pdf = probability of the bin; cdf = fraction in this bin or earlier; survival = fraction in this bin or
     later, i.e. 1 - cdf + pdf)
   rates.csv  every ML rate of every dwell fit, in TRACE-FIT order with TRACE-FIT labels (long form):
@@ -119,7 +121,9 @@ Written into <simdir>/dwell_report/ (<simdir> = <RESULTFOLDER>/fig23_sim):
     sim_mean_<s>, sim_q025_<s>, sim_q975_<s> for <s> = pdf, cdf, survival (mean and 2.5/97.5% quantiles over the
       S' simulations of the per-simulation distribution),
     pooled_pdf, pooled_cdf, pooled_survival (all sim_decoded dwells pooled, no pseudocount),
-    truth_pdf, truth_cdf, truth_survival (all sim_truth dwells pooled)
+    truth_pdf, truth_cdf, truth_survival (all sim_truth dwells pooled),
+    exp_q025_<s>, exp_q975_<s>: 95% band of the experimental curve, bootstrap over CELLS (cells with a dwell of
+      that type; SG_EXP_BOOT replicates [1000], SG_EXP_BOOT_SEED [1234])
   pdf = fraction of the dwells in the bin, cdf = in this bin or earlier, survival = in this bin or later.
 
 Environment: SG_ROOT, SG_REPORT_QUIET=false, SG_CHECK_TRACE_FOLDER (A only).
@@ -329,6 +333,7 @@ function dwell_fit_report(FOLDERS)
     rows = NamedTuple[]
     dists = Dict{String,Vector{String}}()                    # folder => distribution lines
     ratel = Dict{String,Vector{String}}()                    # folder => rates.csv lines
+    hist_band = Dict{Any,Any}()                              # data bootstrap band, once per histogram
     for F in FOLDERS
         dists[F.dir] = String[]
         ratel[F.dir] = String[]
@@ -363,9 +368,12 @@ function dwell_fit_report(FOLDERS)
                 sq, sp = reverse(cumsum(reverse(q))), reverse(cumsum(reverse(p)))
                 events[dttype] = sum(counts)
                 ks[dttype] = maximum(abs.(cq .- cp))
+                eb = get!(() -> boot_band_hist(counts), hist_band, (F.dir, string(data.bins[i]), counts))
                 for b in eachindex(counts)
                     push!(dists[F.dir], join((csv(F.folder), csv(key), dttype, csv(data.bins[i][b]), csv(q[b]), csv(p[b]),
-                                              csv(cq[b]), csv(cp[b]), csv(sq[b]), csv(sp[b])), ','))
+                                              csv(cq[b]), csv(cp[b]), csv(sq[b]), csv(sp[b]),
+                                              csv(eb[1][1][b]), csv(eb[1][2][b]), csv(eb[2][1][b]), csv(eb[2][2][b]),
+                                              csv(eb[3][1][b]), csv(eb[3][2][b])), ','))
                 end
             end
             sample, modelname, condition = parse_key(key, spec)
@@ -425,7 +433,8 @@ function dwell_fit_report(FOLDERS)
             end
         end
         open(joinpath(out, "distributions.csv"), "w") do io
-            println(io, "folder,key,dttype,time,data_pdf,model_pdf,data_cdf,model_cdf,data_survival,model_survival")
+            println(io, "folder,key,dttype,time,data_pdf,model_pdf,data_cdf,model_cdf,data_survival,model_survival,",
+                    "data_q025_pdf,data_q975_pdf,data_q025_cdf,data_q975_cdf,data_q025_survival,data_q975_survival")
             foreach(l -> println(io, l), dists[F.dir])
         end
         open(joinpath(out, "rates.csv"), "w") do io
