@@ -33,7 +33,12 @@ module load julialang R
 export SG_ROOT=/data/Larsonlab/Nadya/StochasticGene
 export SG_PROJECT=/data/$USER/sg201                  # your existing StochasticGene environment
 export FIG23=$SG_ROOT/scripts/figure23_analysis      # where these scripts live on Biowulf
-export SG_TAG=$(date +%F)                           # set ONCE and keep it: it names every folder below
+# SG_TAG names every folder below: set it ONCE. It (and TASK2B, from STEP 4) is saved in $SG_ROOT/fig23_env.sh,
+# so a later session (another day) reuses the same folders. Delete that file to start a new analysis.
+[ -f $SG_ROOT/fig23_env.sh ] && source $SG_ROOT/fig23_env.sh
+export SG_TAG=${SG_TAG:-$(date +%F)}
+grep -q "SG_TAG=" $SG_ROOT/fig23_env.sh 2>/dev/null || echo "export SG_TAG=$SG_TAG" >> $SG_ROOT/fig23_env.sh
+echo "SG_TAG=$SG_TAG  TASK2B=${TASK2B:-<not set yet>}"
 
 # Inputs (relative to $SG_ROOT, $SG_ROOT/data, or absolute). Adjust to the current data.
 export SG_DATA_3PRIME=traces/3Prime                 # 3Prime trace folder (files contain "gene" / "enhancer")
@@ -112,6 +117,8 @@ python3 $FIG23/31_dwell_report.py $DWELL_ENH  --out $SG_ROOT/results/$DWELL_ENH/
 # =================================================================================================
 squeue -u $USER | tail -n +2 | wc -l              # wait until the runs are done
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK1
+# converged = max Rhat < 1.1 AND min ESS > 100 AND max |Geweke| < 3 (SG_RHAT_MAX, SG_ESS_MIN, SG_GEWEKE_MAX);
+#   convergence_failed lists the failed checks
 # -> results/$TASK1/fig23_fit_table.csv  (AIC and WAIC deltas/ranks within condition x sample; Rhat, ESS,
 #    acceptance; unfinished keys listed). Review before Task 2.
 #    Ordered by AIC (SG_RANK_BY=WAIC to order by WAIC). In Task 1 WAIC is unreliable: StochasticGene
@@ -135,6 +142,7 @@ cd $SG_ROOT
 export SG_REF_MODEL=3401none                        # <-- YOUR CHOICE
 export SG_REF_FOLDER=$TASK1                         # folder holding the reference fit (e.g. $TASK1 or $TASK2A)
 export TASK2B=fig23-task2B-ref$SG_REF_MODEL-$SG_TAG  # one folder per reference: never mix two references
+echo "export TASK2B=$TASK2B" >> $SG_ROOT/fig23_env.sh # remembered for STEP 6 and later sessions (last one wins)
 # or explicit keys per dataset (these win over SG_REF_MODEL), e.g.
 #   export SG_REF_KEY_GENE_3PRIME=3Prime-tr-3401none-gene
 #   export SG_REF_KEY_GENE_5PRIME=5Prime-tr-3401none-gene
@@ -189,7 +197,10 @@ python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/fig23_s
 # =================================================================================================
 # STEP 6. Task 3 for Task 2B (same as STEP 5, separate outputs)
 # =================================================================================================
-export TASK2B=fig23-task2B-ref3401none-$SG_TAG       # the folder of STEP 4 (new session: set it again)
+# TASK2B is the folder of STEP 4 (your reference). Do NOT set it again by hand here: it comes from STEP 4, or in a
+# new session from $SG_ROOT/fig23_env.sh (sourced in STEP 0). Stop if it is missing:
+: "${TASK2B:?TASK2B is not set: run STEP 0 (sources fig23_env.sh) or STEP 4 first}"
+echo "Task 2B folder: $TASK2B"; ls -d $SG_ROOT/results/fig23-task2B-ref*-$SG_TAG
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2B
 SG_TASK=task2B SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2B --swarm
 cd $SG_ROOT/results/$TASK2B/fig23_sim/swarm && swarm -f fig23_sim_task2B.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs

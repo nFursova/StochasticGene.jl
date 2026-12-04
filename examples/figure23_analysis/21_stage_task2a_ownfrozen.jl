@@ -102,16 +102,18 @@ for run in runs
         p["trace_block_values_replaced"] = count(i -> srow[fr.cols[i]] != fr.vals[i], eachindex(fr.cols))
         ntr = st.ntr
     end
-    write_init_ratefile(initfile, rf.hdr, fr.rows)
+    # [review fix] the init file is written after every key has passed its checks (below)
     p["n_frozen_values"] = length(fr.cols)
     p["fittedparam"] = join(spec[:fittedparam], ";")
     push!(get!(specs_by_cond, pk.cond, Dict{Symbol,Any}[]), spec)
     push!(get!(joint_by_cond, pk.cond, Bool[]), joint)
-    push!(staged, (; key, spec, srcspec, m, initfile, cols=fr.cols, vals=fr.vals, st, ntr, joint))
+    push!(staged, (; key, spec, srcspec, m, initfile, hdr=rf.hdr, rows=fr.rows, cols=fr.cols, vals=fr.vals, st, ntr, joint))
     push!(prov, p)
 end
 isempty(staged) && error("nothing to stage from $SRCDIR (check SG_FROM / SG_ONLY / SG_CONDITIONS)")
 check_into(DESTDIR, [s.key for s in staged])
+# all checks passed: only now write the init-rate files
+foreach(s -> write_init_ratefile(s.initfile, s.hdr, s.rows), staged)
 
 println("from      : $SRCDIR")
 println("into      : $DESTDIR")

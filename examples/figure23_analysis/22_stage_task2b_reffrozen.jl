@@ -175,12 +175,12 @@ for run in runs
         p["R_note"] = "same R"
     end
     p["ntraces"] = ntr
-    write_init_ratefile(initfile, rf.hdr, fr.rows)
+    # [review fix] the init file is NOT written here: every check (incl. the reference clash below) runs first
     p["n_frozen_values"] = length(fr.cols)
     p["fittedparam"] = join(spec[:fittedparam], ";")
     push!(get!(specs_by_cond, pk.cond, Dict{Symbol,Any}[]), spec)
     push!(get!(joint_by_cond, pk.cond, Bool[]), joint)
-    push!(staged, (; key, spec, srcspec, m, initfile, cols=fr.cols, vals=fr.vals, st, ntr, joint, refkey))
+    push!(staged, (; key, spec, srcspec, m, initfile, hdr=rf.hdr, rows=fr.rows, cols=fr.cols, vals=fr.vals, st, ntr, joint, refkey))
     push!(prov, p)
 end
 isempty(staged) && error("nothing to stage from $SRCDIR (check SG_FROM / SG_ONLY / SG_CONDITIONS / the references)")
@@ -194,6 +194,9 @@ if isfile(PROV_FILE)
         $DESTDIR already has $(length(clash)) of these candidates staged against another reference
         (e.g. $(first(clash)) <- $(old[first(clash)][1]) in $(old[first(clash)][2])). Use a fresh SG_INTO for each reference.""")
 end
+check_into(DESTDIR, [s.key for s in staged])
+# all checks passed: only now write the init-rate files (nothing in SG_INTO is touched by a refused staging)
+foreach(s -> write_init_ratefile(s.initfile, s.hdr, s.rows), staged)
 
 println("candidates: $SRCDIR")
 println("reference : $REFDIR")

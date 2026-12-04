@@ -306,7 +306,8 @@ function trace_dwell_report(folders; quiet=false)
                          nsim=nsim, n_params=np, n_params_source=npsrc, met=met, ncens=ncens, LL=LL, events=ev,
                          LLpe=ev > 0 ? LL / ev : NaN, AIC=-2LL + 2np,
                          trace_AIC=td_num(ft, "AIC"), trace_delta_AIC=td_num(ft, "delta_AIC"),
-                         trace_rank_AIC=td_num(ft, "rank_AIC"), trace_max_rhat=td_num(ft, "max_rhat")))
+                         trace_rank_AIC=td_num(ft, "rank_AIC"), trace_max_rhat=td_num(ft, "max_rhat"),
+                         trace_converged=get(ft, "converged", "NA"), trace_convergence_failed=get(ft, "convergence_failed", "")))
             # distributions, trimmed after the last bin with any dwell (beyond it pdf 0, cdf 1, survival 0)
             kmax = maximum(t -> something(findlast(>(0), vec(sum(dec[t]; dims=2)) .+ expc[t] .+ vec(sum(tru[t]; dims=2))), 1),
                            TD_DTTYPES)
@@ -346,7 +347,8 @@ function trace_dwell_report(folders; quiet=false)
                     "mean_events_ON_sim,mean_events_OFF_sim,LL_ON,LL_OFF,LL,LL_per_event,LL_per_event_ON,LL_per_event_OFF,",
                     "AIC_sim,delta_AIC_sim,rank_AIC_sim,n_models,KS_ON,KS_OFF,p_KS_ON,p_KS_OFF,p_LL_ON,p_LL_OFF,",
                     "nsim_used_ON,nsim_used_OFF,coverage_ON,coverage_OFF,coverage_bins_ON,coverage_bins_OFF,",
-                    "KS_truth_ON,KS_truth_OFF,trace_AIC,trace_delta_AIC,trace_rank_AIC,trace_max_rhat")
+                    "KS_truth_ON,KS_truth_OFF,trace_AIC,trace_delta_AIC,trace_rank_AIC,trace_max_rhat,trace_converged,",
+                    "trace_convergence_failed")
             for i in order
                 r = rows[i]; on, off = r.met["ON"], r.met["OFF"]
                 d, rk, nm = delta[i]
@@ -360,7 +362,8 @@ function trace_dwell_report(folders; quiet=false)
                                   csv(on.KS), csv(off.KS), csv(on.pKS), csv(off.pKS), csv(on.pLL), csv(off.pLL),
                                   csv(on.nsim_used), csv(off.nsim_used), csv(on.coverage), csv(off.coverage),
                                   csv(on.coverage_bins), csv(off.coverage_bins), csv(on.KS_truth), csv(off.KS_truth),
-                                  csv(r.trace_AIC), csv(r.trace_delta_AIC), csv(r.trace_rank_AIC), csv(r.trace_max_rhat)), ','))
+                                  csv(r.trace_AIC), csv(r.trace_delta_AIC), csv(r.trace_rank_AIC), csv(r.trace_max_rhat),
+                                  csv(r.trace_converged), csv(r.trace_convergence_failed)), ','))
             end
         end
         open(joinpath(out, "trace_dwell_distributions.csv"), "w") do io

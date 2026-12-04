@@ -39,7 +39,8 @@ Written into <RESULTFOLDER>/dwelltime_report/:
                     within each set of histograms (source x sample x condition); with several folders on the
                     command line the set spans all of them (e.g. trace-prior and elongation-prior folders)
     events_ON, events_OFF, KS_ON, KS_OFF (largest gap between the data and model CDFs)
-    max_rhat, min_ess, acceptance (accepted / total proposals), from measures_<key>.txt
+    max_rhat, min_ess, max_geweke, converged, convergence_failed, acceptance (accepted / total proposals), from
+    measures_<key>.txt
     loglik_measures (largest log-likelihood recorded by the sampler; equals loglik up to rounding)
     data (the histogram files), rates_ml (all ML rates, ';'-separated, tied rates included)
   distributions.csv  one row per fit, dwell type and bin:
@@ -68,7 +69,8 @@ Written into <RESULTFOLDER>/dwelltime_report/:
     SG_CHECK_TRACE_FOLDER=<trace results folder>: also compare the trace labels with the header of
     rates_<sample>-tr-<model>-<condition>.txt there (first block, hyper_ prefix removed) and print the result.
 
-Rows with max_rhat above 1.1 are not converged: their AIC/WAIC are not reliable yet.
+converged = ALL of max Rhat < 1.1, min ESS > 100, max |Geweke z| < 3 (SG_RHAT_MAX, SG_ESS_MIN, SG_GEWEKE_MAX);
+convergence_failed names the checks that failed. AIC/WAIC of fits that are not converged are not reliable yet.
 
 ---------------------------------------------------------------------------------------------------------------
 B. Trace fits (dwells of the decoded experiment vs the decoded simulations, 24_simulate_decode.jl)
@@ -204,22 +206,24 @@ function measures_row(rows, i)
 end
 
 """From measures_<key>.txt: loglik (llml), WAIC, WAIC SE (row 1 columns 1, 10, 11), acceptance (row 3),
-largest Rhat (row 5) and smallest ESS (row 6). NaN where absent."""
+largest Rhat (row 5), smallest ESS (row 6) and largest |Geweke z| (row 7). NaN where absent."""
 function measures(resultdir, key)
     file = joinpath(resultdir, "measures_$key.txt")
-    out = (loglik=NaN, waic=NaN, waic_se=NaN, acceptance=NaN, max_rhat=NaN, min_ess=NaN)
+    out = (loglik=NaN, waic=NaN, waic_se=NaN, acceptance=NaN, max_rhat=NaN, min_ess=NaN, max_geweke=NaN)
     isfile(file) || return out
     rows = readlines(file)
     r1 = measures_row(rows, 1)
     r3 = measures_row(rows, 3)
     rhat = filter(isfinite, measures_row(rows, 5))
     ess = filter(isfinite, measures_row(rows, 6))
+    gew = filter(isfinite, measures_row(rows, 7))
     return (loglik=length(r1) >= 1 ? r1[1] : NaN,
             waic=length(r1) >= 11 ? r1[10] : NaN,
             waic_se=length(r1) >= 11 ? r1[11] : NaN,
             acceptance=length(r3) >= 2 && r3[2] > 0 ? r3[1] / r3[2] : NaN,
             max_rhat=isempty(rhat) ? NaN : maximum(rhat),
-            min_ess=isempty(ess) ? NaN : minimum(ess))
+            min_ess=isempty(ess) ? NaN : minimum(ess),
+            max_geweke=isempty(gew) ? NaN : maximum(abs.(gew)))
 end
 
 "Model description from the key/model name (fig23 names), falling back on the spec."
@@ -326,7 +330,8 @@ end
 
 const HEADER = "folder,analysis,key,source,sample,condition,model,config,topology,hidden_targets,G,R,S,insertstep," *
                "parameters,loglik,AIC,WAIC,WAIC_SE,delta_AIC,delta_WAIC,rank_AIC,rank_WAIC,n_models," *
-               "events_ON,events_OFF,KS_ON,KS_OFF,max_rhat,min_ess,acceptance,loglik_measures,data,rates_ml"
+               "events_ON,events_OFF,KS_ON,KS_OFF,max_rhat,min_ess,max_geweke,converged,convergence_failed,acceptance," *
+               "loglik_measures,data,rates_ml"
 
 "Analysis A: evaluate the dwell-time fits of FOLDERS and write <folder>/dwelltime_report/{fits,distributions,rates}.csv."
 function dwell_fit_report(FOLDERS)
@@ -390,6 +395,7 @@ function dwell_fit_report(FOLDERS)
                          model=modelname, d..., parameters=k, loglik=ll, AIC=2k - 2ll, WAIC=meas.waic, WAIC_SE=meas.waic_se,
                          events_ON=get(events, "ON", NaN), events_OFF=get(events, "OFF", NaN),
                          KS_ON=get(ks, "ON", NaN), KS_OFF=get(ks, "OFF", NaN), max_rhat=meas.max_rhat, min_ess=meas.min_ess,
+                         max_geweke=meas.max_geweke, conv=convergence_check(meas.max_rhat, meas.min_ess, meas.max_geweke),
                          acceptance=meas.acceptance, loglik_measures=meas.loglik,
                          data=join(string.(spec[:datapath]), ';'), rates_ml=join(csv.(Float64.(rml)), ';')))
             QUIET || println(rpad(key, 36), " k=", lpad(k, 2), "  loglik ", lpad(round(ll; digits=2), 12),
@@ -429,7 +435,7 @@ function dwell_fit_report(FOLDERS)
                                   csv(r.insertstep), csv(r.parameters), csv(r.loglik), csv(r.AIC), csv(r.WAIC), csv(r.WAIC_SE),
                                   csv(dA), csv(dW), rA == 0 ? "NA" : string(rA), rW == 0 ? "NA" : string(rW), string(nset[i]),
                                   csv(r.events_ON), csv(r.events_OFF), csv(r.KS_ON), csv(r.KS_OFF), csv(r.max_rhat),
-                                  csv(r.min_ess), csv(r.acceptance), csv(r.loglik_measures), csv(r.data), csv(r.rates_ml)), ','))
+                                  csv(r.min_ess), csv(r.max_geweke), string(r.conv[1]), csv(r.conv[2]), csv(r.acceptance), csv(r.loglik_measures), csv(r.data), csv(r.rates_ml)), ','))
             end
         end
         open(joinpath(out, "distributions.csv"), "w") do io
@@ -449,9 +455,9 @@ function dwell_fit_report(FOLDERS)
     for s in sort(unique(setkey.(rows)))
         idx = findall(r -> setkey(r) == s, rows)
         i = idx[argmin([delta[j][3] == 0 ? typemax(Int) : delta[j][3] for j in idx])]
-        nc = count(j -> rows[j].max_rhat > 1.1, idx)
+        nc = count(j -> !rows[j].conv[1], idx)
         println("  ", rpad(join(s, '/'), 28), rpad(rows[i].model, 16), " AIC ", round(rows[i].AIC; digits=1),
-                "  (", length(idx), " models", nc > 0 ? ", $nc with max Rhat > 1.1" : "", ")")
+                "  (", length(idx), " models", nc > 0 ? ", $nc not converged" : "", ")")
     end
 end   # dwell_fit_report
 

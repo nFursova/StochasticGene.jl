@@ -18,8 +18,8 @@ Dwell-time fits (report_dwellfits.pdf). Fits are compared only with fits of the 
 and condition, i.e. the same data files); folders with fits of the same histograms are compared together. Per set of
 histograms (dataset):
   1. ranking page: models ranked by AIC: delta AIC (below 2 = as good as the best, above 10 = clearly worse), delta
-     WAIC, Akaike weight, KS distance ON / OFF (largest gap between the data and model CDFs), largest Rhat (above 1.1 =
-     not converged), number of parameters
+     WAIC, Akaike weight, KS distance ON / OFF (largest gap between the data and model CDFs), largest Rhat, number of
+     parameters; NOT CONVERGED unless max Rhat < 1.1, min ESS > 100 and max |Geweke| < 3
   2. overview page: ON and OFF, data (points) and every model (lines; the three best by AIC in colour), probability
      per bin and survival, log scale
   3. model pages, two models per page in order of delta AIC: per model 2 rows (ON, OFF) x 3 columns (PDF, CDF,
@@ -160,12 +160,24 @@ def bar_ranking(ax, labels, delta, texts, xlabel):
         ax.text(1.03, yi, t, va="center", fontsize=7, family="monospace", transform=ax.get_yaxis_transform())
 
 
+def not_converged(row, prefix=""):
+    """Convergence flag: the 'converged' column (Rhat, ESS and Geweke checks) when present, else max Rhat > 1.1."""
+    c = row.get(prefix + "converged") if hasattr(row, "get") else None
+    if c is not None and pd.notna(c) and str(c) not in ("", "NA"):
+        if str(c).lower() == "true":
+            return ""
+        why = row.get(prefix + "convergence_failed", "")
+        return f"  NOT CONVERGED ({why})" if pd.notna(why) and str(why) else "  NOT CONVERGED"
+    r = row.get(prefix + "max_rhat")
+    return "  NOT CONVERGED (Rhat)" if r is not None and pd.notna(r) and r > 1.1 else ""
+
+
 def ranking_page(group, title):
     n = len(group)
     fig, ax = plt.subplots(figsize=(13, max(3.0, 0.32 * n + 1.6)))
     texts = []
     for _, row in group.iterrows():
-        flag = "  not converged" if row["max_rhat"] > 1.1 else ""
+        flag = not_converged(row)
         dwaic = f'   dWAIC {row["delta_WAIC"]:8.1f}' if "delta_WAIC" in row and pd.notna(row["delta_WAIC"]) else ""
         texts.append(f'dAIC {row["delta_AIC"]:8.1f}{dwaic}   w {row["weight"]:.2f}   KS ON {row["KS_ON"]:.3f}   '
                      f'KS OFF {row["KS_OFF"]:.3f}   Rhat {row["max_rhat"]:.2f}   k {row["parameters"]}{flag}')
@@ -312,7 +324,7 @@ def dwell_model_pages(group, dists, title):
     blocks = []
     for _, fit in group.iterrows():
         d = dists[(dists["folder"] == fit["folder"]) & (dists["key"] == fit["key"])]
-        flag = "  NOT CONVERGED" if fit["max_rhat"] > 1.1 else ""
+        flag = not_converged(fit)
         dw = f'{fit["delta_WAIC"]:.1f}' if "delta_WAIC" in fit and pd.notna(fit["delta_WAIC"]) else "NA"
         t = (f'{fit["key"]}   [{short_folder(fit["folder"])}]\n'
              f'dAIC {fit["delta_AIC"]:.1f}   dWAIC {dw}   KS ON {fit["KS_ON"]:.3f}   KS OFF {fit["KS_OFF"]:.3f}   '
@@ -365,7 +377,7 @@ def trace_model_pages(group, dists, title):
     blocks = []
     for _, fit in group.iterrows():
         d = dists[(dists["folder"] == fit["folder"]) & (dists["key"] == fit["key"])]
-        conv = "" if pd.isna(fit.get("trace_max_rhat")) or fit["trace_max_rhat"] <= 1.1 else "  (trace fit not converged)"
+        conv = not_converged(fit, "trace_").replace("NOT CONVERGED", "trace fit NOT CONVERGED")
         t = (f'{fit["key"]}   [{short_folder(fit["folder"])}]   {fit["nsim"]:.0f} sims, n_params {fmt(fit["n_params"], ".0f")}\n'
              f'dAIC_sim {fmt(fit["delta_AIC_sim"], ".1f")}   LL/event {fmt(fit["LL_per_event"], ".3f")}   '
              f'p_KS ON/OFF {fmt(fit["p_KS_ON"], ".2f")}/{fmt(fit["p_KS_OFF"], ".2f")}   '

@@ -270,6 +270,23 @@ function resolve_data(path)
     error("data path not found: $path (tried as-is, under $ROOT and $ROOT/data)")
 end
 
+# Convergence: ALL of max Rhat < SG_RHAT_MAX [1.1], min ESS > SG_ESS_MIN [100], max |Geweke z| < SG_GEWEKE_MAX [3]
+# (rows 9-11 of measures_<key>.txt, or the per-parameter rows 5-7). A missing / non-finite value fails its check.
+const CONV_RHAT_MAX = envfloat("SG_RHAT_MAX", 1.1)
+const CONV_ESS_MIN = envfloat("SG_ESS_MIN", 100.0)
+const CONV_GEWEKE_MAX = envfloat("SG_GEWEKE_MAX", 3.0)
+
+"""(converged, failed): converged only if Rhat, ESS and Geweke all pass; failed lists the checks that did not
+(e.g. "Rhat;ESS"), empty when converged."""
+function convergence_check(max_rhat, min_ess, max_geweke)
+    failed = String[]
+    (isfinite(max_rhat) && max_rhat < CONV_RHAT_MAX) || push!(failed, "Rhat")
+    (isfinite(min_ess) && min_ess > CONV_ESS_MIN) || push!(failed, "ESS")
+    (isfinite(max_geweke) && abs(max_geweke) < CONV_GEWEKE_MAX) || push!(failed, "Geweke")
+    return isempty(failed), join(failed, ";")
+end
+const CONVERGENCE_RULE = "max Rhat < $(CONV_RHAT_MAX), min ESS > $(CONV_ESS_MIN), max |Geweke| < $(CONV_GEWEKE_MAX)"
+
 "Trace folder of a sample: SG_DATA_3PRIME / SG_DATA_5PRIME (default traces/<sample>)."
 trace_datapath(sample) = envstr("SG_DATA_" * uppercase(sample), "traces/$sample")
 

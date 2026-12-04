@@ -10,7 +10,9 @@
 #   hidden_targets, ntraces, n_params, llml, WAIC, WAIC_se, AIC,
 #   delta_WAIC, rank_WAIC, delta_AIC, rank_AIC          (within the dataset = condition x sample of this
 #                                                         folder; joint fits are their own dataset)
-#   max_rhat, min_ess, acceptance, max_geweke, max_mcse, converged (max_rhat < SG_RHAT_MAX),
+#   max_rhat, min_ess, acceptance, max_geweke, max_mcse,
+#   converged (ALL of: max_rhat < SG_RHAT_MAX [1.1], min_ess > SG_ESS_MIN [100], max |Geweke| < SG_GEWEKE_MAX [3]),
+#   convergence_failed (which of Rhat / ESS / Geweke failed, ';'-separated; empty when converged),
 #   median Rshift_1, Eject, Initiate (population values), hidden k_f, k_b, gammas, ref_key (Task 2B)
 # measures_<key>.txt (src/io.jl write_measures): row 1 = llml, normalized ll, n_obs, n_params, mean ll,
 # std ll, 3 ll quantiles, WAIC, WAIC SE, AIC; row 3 = accepted, total; rows 9-12 = max Rhat, min ESS,
@@ -19,13 +21,12 @@
 # deltas or ranks. Keys with a spec but no rates/measures file are listed as unfinished (status column
 # and printed).
 #
-# Environment (defaults): SG_ROOT, SG_RHAT_MAX=1.1, SG_RATETYPE=median (row of the rates file),
+# Environment (defaults): SG_ROOT, SG_RHAT_MAX=1.1, SG_ESS_MIN=100, SG_GEWEKE_MAX=3, SG_RATETYPE=median (row of the rates file),
 #   SG_RANK_BY=AIC (AIC or WAIC: order of the table and printout; see the note at RANK_BY)
 
 include(joinpath(@__DIR__, "fig23_common.jl"))
 include(joinpath(@__DIR__, "fig23_refit_common.jl"))
 
-const RHAT_MAX = envfloat("SG_RHAT_MAX", 1.1)
 # Criterion used to ORDER the table and the printout (both deltas/ranks are always written).
 # AIC by default: WAIC of these hierarchical trace fits treats each whole trace as one point and pools
 # every stored draw (burn-in and between-chain spread included), so pWAIC is unreliable when per-trace
@@ -85,7 +86,7 @@ end
 const COLUMNS = ["folder", "task", "key", "status", "condition", "sample", "joint", "model", "config", "topology", "G", "R", "S",
                  "insertstep", "hidden_targets", "ntraces", "n_params", "llml", "WAIC", "WAIC_se", "AIC", "delta_WAIC",
                  "rank_WAIC", "delta_AIC", "rank_AIC", "max_rhat", "min_ess", "acceptance", "max_geweke", "max_mcse",
-                 "converged", "Rshift_1", "Eject", "Initiate", "hidden_kf", "hidden_kb", "gammas", "ref_key"]
+                 "converged", "convergence_failed", "Rshift_1", "Eject", "Initiate", "hidden_kf", "hidden_kb", "gammas", "ref_key"]
 
 for arg in ARGS
     dir = resolve_folder(arg)
@@ -129,7 +130,7 @@ for arg in ARGS
         r["llml"] = ms.llml; r["WAIC"] = ms.waic; r["WAIC_se"] = ms.waic_se; r["AIC"] = ms.aic
         r["max_rhat"] = ms.max_rhat; r["min_ess"] = ms.min_ess; r["acceptance"] = ms.acceptance
         r["max_geweke"] = ms.max_geweke; r["max_mcse"] = ms.max_mcse
-        r["converged"] = isfinite(ms.max_rhat) && ms.max_rhat < RHAT_MAX
+        r["converged"], r["convergence_failed"] = convergence_check(ms.max_rhat, ms.min_ess, ms.max_geweke)
         r["Rshift_1"] = rate_value(rf.hdr, row, "Rshift_1")
         r["Eject"] = rate_value(rf.hdr, row, "Eject")
         r["Initiate"] = rate_value(rf.hdr, row, "Initiate")
@@ -166,12 +167,15 @@ for arg in ARGS
     out = joinpath(dir, "fig23_fit_table.csv")
     write_provenance(out, rows, COLUMNS)
     println("folder $folder (task $task): $(length(fin)) finished, $(length(unfinished)) unfinished -> $out")
+    println("  converged = $CONVERGENCE_RULE; $(count(r -> r["converged"] == true, fin)) of $(length(fin)) finished fits pass")
     for ds in unique([(r["condition"], r["sample"], r["joint"]) for r in fin])
         sel = sort([r for r in fin if (r["condition"], r["sample"], r["joint"]) == ds]; by=r -> r[RANK_BY])
         println("  $(ds[1]) $(ds[2])$(ds[3] ? " (joint)" : ""): $(length(sel)) models")
         for r in sel[1:min(end, 10)]
             println("    ", rpad(r["model"], 14), " AIC ", round(r["AIC"]; digits=2), "  dAIC ", round(r["delta_AIC"]; digits=2),
-                    "  WAIC ", round(r["WAIC"]; digits=2), "  dWAIC ", round(r["delta_WAIC"]; digits=2), "  rhat ", round(r["max_rhat"]; digits=3), r["converged"] ? "" : "  NOT CONVERGED")
+                    "  WAIC ", round(r["WAIC"]; digits=2), "  dWAIC ", round(r["delta_WAIC"]; digits=2), "  rhat ", round(r["max_rhat"]; digits=3),
+                    "  ess ", round(r["min_ess"]; digits=0), "  geweke ", round(r["max_geweke"]; digits=2),
+                    r["converged"] ? "" : "  NOT CONVERGED ($(r["convergence_failed"]))")
         end
     end
     isempty(unfinished) || (println("  unfinished:"); foreach(k -> println("    - ", k), unfinished))
