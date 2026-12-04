@@ -18,7 +18,9 @@
 #   25_fcs.R                     Task 3.7  FCS with your fcs_multitau_xcor_final.R (as 0_experimental.R)
 #   26_collect_long_table.jl     Task 3.8  one long table + summary (error bars) per task
 #   30_stage_dwell_expanded.jl   parallel task: ON/OFF dwell-time fits of the same models, trace priors
-#   31_dwell_report.jl / .py     dwell-time fits vs observed distributions, AIC / WAIC, KS, Rhat
+#   31_dwell_report.jl / .py     dwell-time fits vs observed distributions, AIC / WAIC, KS, Rhat, rates in trace
+#                                order; trace fits: decoded experimental vs decoded simulated dwells (AIC_sim, p_KS)
+#   fig23_trace_dwell.jl         helper of 31_dwell_report.jl (trace-fit dwell report)
 #   stochasticgene_coupled_dwell_patch.jl   runtime patch for coupled (hidden-unit) dwell-time fits
 exit 0   # safety: this file is a list of commands, not a script
 
@@ -97,7 +99,13 @@ julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_GENE
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_ENH
 python3 $FIG23/31_dwell_report.py $DWELL_GENE --out $SG_ROOT/results/$DWELL_GENE/dwelltime_report/report.pdf
 python3 $FIG23/31_dwell_report.py $DWELL_ENH  --out $SG_ROOT/results/$DWELL_ENH/dwelltime_report/report.pdf
-# -> results/<folder>/dwelltime_report/fits.csv, distributions.csv, report.pdf, model_ranking.csv
+# -> results/<folder>/dwelltime_report/fits.csv, distributions.csv,
+#    rates.csv (every ML rate in TRACE-fit order with trace-fit labels: hidden-unit fits swap units 1 and 2;
+#               trace noise parameters listed with empty values),
+#    report_dwellfits.pdf (per histogram set: ranking page, overview, then 2 models per page: ON/OFF x PDF/CDF/survival),
+#    report_dwellfits_model_ranking.csv
+# optional: check the trace labels of rates.csv against the header of existing trace fits of the same models
+#   SG_CHECK_TRACE_FOLDER=$TASK1 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_GENE
 
 # =================================================================================================
 # STEP 2. Check the Task 1 fits
@@ -168,6 +176,16 @@ SG_TASK=task2A julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK
 #    results/$TASK2A/fig23_sim/fig23_counts_task2A.csv      (traces / frames vs planned 137 / 145 / 216)
 #    results/$TASK2A/fig23_sim/fig23_cells_task2A.csv       (cell index -> trace file)
 
+# 5e. ON/OFF dwells of the trace fits: decoded experiment vs decoded simulations (needs 5a and 5b)
+julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2A          # folder with fig23_sim/ -> trace-fit analysis
+python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/fig23_sim/dwell_report/report.pdf
+# -> results/$TASK2A/fig23_sim/dwell_report/trace_dwell_fits.csv   (per key: LL_ON/OFF of the experimental dwells under
+#       the pooled simulated pmf, AIC_sim, delta/rank within condition x sample, p_KS / p_LL ON/OFF (Monte-Carlo),
+#       band coverage, KS vs sim truth, trace-fit AIC from fig23_fit_table.csv)
+#    trace_dwell_distributions.csv, report_tracefits.pdf (per dataset: ranking page, then 2 models per page),
+#    report_tracefits_model_ranking.csv
+#    Same for Task 1 (after 24 on $TASK1): julia ... 31_dwell_report.jl $TASK1 ; python3 ... 31_dwell_report.py $TASK1 ...
+
 # =================================================================================================
 # STEP 6. Task 3 for Task 2B (same as STEP 5, separate outputs)
 # =================================================================================================
@@ -178,6 +196,8 @@ cd $SG_ROOT/results/$TASK2B/fig23_sim/swarm && swarm -f fig23_sim_task2B.swarm -
 cd $SG_ROOT
 Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2B/fig23_sim 200 1e-7 1.6666666666666667
 SG_TASK=task2B julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK2B
+julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2B
+python3 $FIG23/31_dwell_report.py $TASK2B --out $SG_ROOT/results/$TASK2B/fig23_sim/dwell_report/report.pdf
 
 # =================================================================================================
 # STEP 7. Material to review (you select and save the best independent gene / enhancer models)
@@ -185,6 +205,7 @@ SG_TASK=task2B julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK
 ls -lh $SG_ROOT/results/$TASK1/fig23_fit_table.csv \
        $SG_ROOT/results/$TASK2A/fig23_fit_table.csv  $SG_ROOT/results/$TASK2A/fig23_sim/fig23_*_task2A.csv* \
        $SG_ROOT/results/$TASK2B/fig23_fit_table.csv  $SG_ROOT/results/$TASK2B/fig23_sim/fig23_*_task2B.csv* \
+       $SG_ROOT/results/$TASK2A/fig23_sim/dwell_report/ $SG_ROOT/results/$TASK2B/fig23_sim/dwell_report/ \
        $SG_ROOT/results/$DWELL_GENE/dwelltime_report/ $SG_ROOT/results/$DWELL_ENH/dwelltime_report/
 # Reading the long table in R:
 #   d <- data.table::fread("results/<task folder>/fig23_sim/fig23_long_task2A.csv.gz")

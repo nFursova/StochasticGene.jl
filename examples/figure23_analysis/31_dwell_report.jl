@@ -1,12 +1,26 @@
 #=
-Report of the ON/OFF dwell-time fits (30_stage_dwell_expanded.jl, also older dwell folders):
-data against the fitted models, and the models ranked within each set of histograms.
-Extends dwelltime_report.jl to the expanded model set and to the coupled hidden-unit fits.
+Report of the ON/OFF dwell times of the Figure 2/3 fits, in two SEPARATE analyses:
 
-    julia --project=$SG_PROJECT 31_dwell_report.jl RESULTFOLDER [RESULTFOLDER ...]
+  A. dwell-time fits (30_stage_dwell_expanded.jl, also older dwell folders): the experimental ON/OFF dwell-time
+     histograms against the fitted models, the models ranked within each set of histograms (AIC, WAIC, KS, Rhat),
+     and the ML rates mapped onto the trace-fit rate order and labels.
+  B. trace fits (Task 1 / 2A / 2B, after 24_simulate_decode.jl): the ON/OFF dwells of the Viterbi-decoded
+     experimental traces against the dwells of the decoded simulations of each fitted model (like with like: same
+     decoder, same trace lengths and censoring), a simulation-based log likelihood / AIC_sim and Monte-Carlo
+     goodness-of-fit tests.
+
+    julia --project=$SG_PROJECT 31_dwell_report.jl RESULTFOLDER [RESULTFOLDER ...] [--dwell | --trace]
 
 RESULTFOLDER: a results folder under $SG_ROOT/results (default root /data/Larsonlab/Nadya/StochasticGene) or an
-absolute path. Every fit with info_<key>.jld2 and rates_<key>.txt is rebuilt from its saved run spec with its
+absolute path. Each folder is analysed as a trace-fit folder (B) when it has a fig23_sim/ subfolder (or is itself an
+output folder of 24_simulate_decode.jl, i.e. holds <key>/meta_<key>.toml), otherwise as a dwell-time-fit folder (A).
+--trace / --dwell force one analysis for every folder. The two analyses never mix: their outputs, deltas and ranks
+are separate. Plots of both: 31_dwell_report.py.
+
+---------------------------------------------------------------------------------------------------------------
+A. Dwell-time fits
+---------------------------------------------------------------------------------------------------------------
+Every fit with info_<key>.jld2 and rates_<key>.txt is rebuilt from its saved run spec with its
 maximum-likelihood rates (rates file row 1, "ml"), exactly as fit(; key) builds it, and evaluated with
 StochasticGene's own dwell-time likelihood. Hidden-unit (coupled) fits are rebuilt with
 stochasticgene_coupled_dwell_patch.jl loaded (it does nothing on a StochasticGene that already has the fix).
@@ -32,14 +46,94 @@ Written into <RESULTFOLDER>/dwelltime_report/:
     folder, key, dttype, time, data_pdf, model_pdf, data_cdf, model_cdf, data_survival, model_survival
     (pdf = probability of the bin; cdf = fraction in this bin or earlier; survival = fraction in this bin or
     later, i.e. 1 - cdf + pdf)
+  rates.csv  every ML rate of every dwell fit, in TRACE-FIT order with TRACE-FIT labels (long form):
+    key, model, dwell_label, dwell_index, trace_label, trace_index, value_ml
+    dwell_label / dwell_index: column label and position in the dwell fit's rates_<key>.txt (StochasticGene's
+      rlabels, as written in the file header; checked against it).
+    trace_label / trace_index: the label and position of the same rate in ONE block of the trace-fit rate vector
+      of the same model (fig23_common.jl layout; in a hierarchical trace rates file the population block is
+      columns 1..n_block, labelled hyper_<trace_label>, and every trace block repeats <trace_label>).
+    Single-unit models: identical order and labels (Rate_12, ..., Initiate, Rshift_i, Eject, Decay).
+    Hidden-unit models: the dwell fit has the hidden unit as unit 1 and the promoter as unit 2; the trace fit has
+      the promoter as unit 1 (followed by its 4 noise parameters) and the hidden unit as unit 2, then the gammas:
+        dwell  Rate1_12 Rate1_21 Eject1 Decay1 | Rate2_12 ... Initiate2 Rshift2_i Eject2 Decay2 | Coupling_1..n
+        trace  Rate1_12 ... Initiate1 Rshift1_i Eject1 Decay1 | noiseparam1_1..4 | Rate2_12 Rate2_21 Eject2 Decay2
+               | Coupling_1..n           (Coupling_j = gamma of target j, same target order in both)
+      e.g. 3301hR12: dwell Rate1_12 (hidden k_f, dwell_index 1) -> trace Rate2_12 (trace_index 14);
+                     dwell Initiate2 (9) -> trace Initiate1 (5); dwell Coupling_1 (14) -> trace Coupling_1 (18).
+    The trace noise parameters (noiseparam_1..4 / noiseparam1_1..4) have no dwell counterpart: their rows are
+    written with dwell_label, dwell_index and value_ml EMPTY, so trace_index runs 1..n_block without gaps.
+    SG_CHECK_TRACE_FOLDER=<trace results folder>: also compare the trace labels with the header of
+    rates_<sample>-tr-<model>-<condition>.txt there (first block, hyper_ prefix removed) and print the result.
 
 Rows with max_rhat above 1.1 are not converged: their AIC/WAIC are not reliable yet.
-Environment: SG_ROOT, SG_REPORT_QUIET=false.
+
+---------------------------------------------------------------------------------------------------------------
+B. Trace fits (dwells of the decoded experiment vs the decoded simulations, 24_simulate_decode.jl)
+---------------------------------------------------------------------------------------------------------------
+For every finished key of <RESULTFOLDER>/fig23_sim (<key>/meta_<key>.toml and rows_<key>.csv.gz; joint keys as
+their <key>-<sample> folders) the individual dwells (statistic dwell) are streamed from rows_<key>.csv.gz
+(gzip -dc). Only UNCENSORED dwells are used (censored = false; dwells touching the first or last frame are
+dropped, as in the pdf/cdf/survival rows of 24). Dwell lengths are binned on the one-frame grid k = 1..K,
+k = round(minutes / interval), K = the longest trace (meta frames_max). ON and OFF are treated separately.
+Notation, for one dwell type: n_k = experimental (source experimental, sim 0 = Viterbi-decoded experimental
+traces) dwells of k frames, N = sum_k n_k; m_sk = sim_decoded dwells of k frames in simulation s = 1..S
+(S = nsim, normally 100), M_s = sum_k m_sk, M_k = sum_s m_sk, M = sum_k M_k.
+
+  pooled simulated pmf   p_k = (M_k + 0.5) / (M + 0.5 K)                 (pseudocount 0.5 per bin)
+  LL_ON, LL_OFF          sum_k n_k log p_k;  LL = LL_ON + LL_OFF;  events = N_ON + N_OFF;
+                         LL_per_event = LL / events (also per type: LL_per_event_ON/OFF = LL_type / N_type)
+  AIC_sim                -2 LL + 2 n_params  (n_params of the trace fit: fig23_fit_table.csv column n_params,
+                         else measures_<key>.txt row 1 column 4). The simulation-based analogue of the dwell fits'
+                         AIC (-2 sum_k n_k log p_k(theta) + 2k with p from the fitted model). delta_AIC_sim and
+                         rank_AIC_sim within the dataset (condition x sample x joint) of the folder. Joint keys
+                         (<key>-<sample>) use the n_params of the whole joint fit. Note: each model decodes the
+                         experimental traces with its own decoder, so n_k (and N) can differ slightly between models.
+  Monte-Carlo goodness of fit (parametric bootstrap, per dwell type), over the S' simulations with M_s > 0:
+    leave-one-out pmf    p^(-s)_k = (M_k - m_sk + 0.5) / (M - M_s + 0.5 K)
+    LL test              LLpe_s = sum_k m_sk log p^(-s)_k / M_s;  LLpe_exp = sum_k n_k log p_k / N
+                         p_LL = (1 + #{s: LLpe_s <= LLpe_exp}) / (1 + S')
+    KS test              F = cumulative fractions on the grid; KS_exp = max_k |F_exp(k) - F_pooled(k)| with F_pooled
+                         from M_k (no pseudocount); KS_s = max_k |F_s(k) - F^(-s)_pooled(k)|
+                         p_KS = (1 + #{s: KS_s >= KS_exp}) / (1 + S')
+    Small p (e.g. < 0.05) = the experimental dwells are less likely / further from the model's simulations than
+    the model's own simulations are; p is limited to >= 1/(1+S').
+  coverage               survival(k) = fraction of the dwells of k frames or longer. Over the bins with pooled
+                         simulated survival > 1e-3: the fraction of bins in which the experimental survival lies
+                         inside [2.5%, 97.5%] quantiles over the S' simulations of the per-simulation survival.
+  KS_truth               max_k |F_exp(k) - F_truth(k)|, F_truth from the pooled sim_truth dwells (the simulated
+                         reporter paths before decoding), for information only.
+Written into <simdir>/dwell_report/ (<simdir> = <RESULTFOLDER>/fig23_sim):
+  trace_dwell_fits.csv  one row per key:
+    folder, task, key, source_key (the fit key; differs for joint keys), condition, sample, joint, dataset, model,
+    config, topology, ntraces, nsim, n_params, n_params_source, events_ON_exp, events_OFF_exp, censored_ON_exp,
+    censored_OFF_exp (dropped censored experimental dwells), mean_events_ON_sim, mean_events_OFF_sim (M / S),
+    LL_ON, LL_OFF, LL, LL_per_event, LL_per_event_ON, LL_per_event_OFF, AIC_sim, delta_AIC_sim, rank_AIC_sim,
+    n_models, KS_ON, KS_OFF, p_KS_ON, p_KS_OFF, p_LL_ON, p_LL_OFF, nsim_used_ON, nsim_used_OFF (S'),
+    coverage_ON, coverage_OFF, coverage_bins_ON, coverage_bins_OFF, KS_truth_ON, KS_truth_OFF,
+    trace_AIC, trace_delta_AIC, trace_rank_AIC, trace_max_rhat (from fig23_fit_table.csv, NA if absent)
+  trace_dwell_distributions.csv  one row per key, dwell type (ON/OFF) and one-frame bin (time = k x interval,
+    minutes; bins after the last bin holding any dwell are left out):
+    folder, key, dttype, time, exp_pdf, exp_cdf, exp_survival,
+    sim_mean_<s>, sim_q025_<s>, sim_q975_<s> for <s> = pdf, cdf, survival (mean and 2.5/97.5% quantiles over the
+      S' simulations of the per-simulation distribution),
+    pooled_pdf, pooled_cdf, pooled_survival (all sim_decoded dwells pooled, no pseudocount),
+    truth_pdf, truth_cdf, truth_survival (all sim_truth dwells pooled)
+  pdf = fraction of the dwells in the bin, cdf = in this bin or earlier, survival = in this bin or later.
+
+Environment: SG_ROOT, SG_REPORT_QUIET=false, SG_CHECK_TRACE_FOLDER (A only).
 =#
 include(joinpath(@__DIR__, "fig23_common.jl"))          # ROOT, model_spec (no staging happens there)
 using DelimitedFiles
 
-isempty(ARGS) && error("usage: julia --project=\$SG_PROJECT 31_dwell_report.jl RESULTFOLDER [RESULTFOLDER ...]")
+const USAGE = "usage: julia --project=\$SG_PROJECT 31_dwell_report.jl RESULTFOLDER [RESULTFOLDER ...] [--dwell | --trace]"
+const POSARGS = filter(a -> !startswith(a, "--"), ARGS)
+isempty(POSARGS) && error(USAGE)
+for a in filter(a -> startswith(a, "--"), ARGS)
+    a in ("--dwell", "--trace") || error("unknown option $a; ", USAGE)
+end
+("--dwell" in ARGS && "--trace" in ARGS) && error("--dwell and --trace exclude each other")
+const MODE = "--trace" in ARGS ? :trace : "--dwell" in ARGS ? :dwell : :auto
 const PATCH = joinpath(@__DIR__, "stochasticgene_coupled_dwell_patch.jl")
 const QUIET = envbool("SG_REPORT_QUIET", false)
 
@@ -58,8 +152,18 @@ function finished_keys(resultdir)
     return keys
 end
 
+include(joinpath(@__DIR__, "fig23_trace_dwell.jl"))   # B: trace-fit dwell report (trace_sim_dirs, trace_dwell_report)
+
+# Which analysis each folder gets: B (trace fits) when it has 24_simulate_decode.jl output, else A; or forced.
+is_trace_folder(dir) = MODE == :trace || (MODE == :auto && trace_sim_dirs(dir) !== nothing)
+const TRACE_FOLDERS = [(folder=f, dir=resultdir_of(f)) for f in POSARGS if is_trace_folder(resultdir_of(f))]
+for F in TRACE_FOLDERS
+    isdir(F.dir) || error("results folder not found: $(F.dir)")
+end
+
 # The patch must be loaded at top level, before any fit is rebuilt: scan the specs first.
-const FOLDERS = [(folder=f, dir=resultdir_of(f), keys=finished_keys(resultdir_of(f))) for f in ARGS]
+const FOLDERS = [(folder=f, dir=resultdir_of(f), keys=finished_keys(resultdir_of(f))) for f in POSARGS
+                 if !is_trace_folder(resultdir_of(f))]
 const ANY_COUPLED = any(f -> any(k -> !isempty(get(StochasticGene.read_run_spec(joinpath(f.dir, "info_$k.jld2")), :coupling, ())),
                                  f.keys), FOLDERS)
 if ANY_COUPLED
@@ -146,68 +250,62 @@ csv(x::Integer) = string(x)
 csv(x::Real) = isfinite(x) ? string(round(x; sigdigits=10)) : "NA"
 
 # ------------------------------------------------------------------------------------------
-# evaluate every fit
+# A. ML rates of the dwell fits in trace-fit order with trace-fit labels (rates.csv)
 # ------------------------------------------------------------------------------------------
-rows = NamedTuple[]
-dists = Dict{String,Vector{String}}()                    # folder => distribution lines
-for F in FOLDERS
-    dists[F.dir] = String[]
-    for key in F.keys
-        spec = StochasticGene.read_run_spec(joinpath(F.dir, "info_$key.jld2"))
-        if get(spec, :datatype, "") != "dwelltime"
-            println("skip $key: not a dwell-time fit (datatype $(get(spec, :datatype, "?")))")
-            continue
-        end
-        local data, model, rml, param, ll, predicted
-        try
-            data, model, rml = data_and_model(F.dir, key, spec)
-            # review fix: evaluation moved inside the try, so one fit that cannot be evaluated is skipped
-            # instead of aborting the report of every folder
-            param = StochasticGene.get_param(model)
-            ll = StochasticGene.loglikelihood(param, data, model)[1]
-            predicted = StochasticGene.predictedfn(param, data, model)
-            length(predicted) == sum(length, data.DwellTimes) ||
-                error("$key: $(length(predicted)) predicted bins for $(sum(length, data.DwellTimes)) data bins")
-        catch err
-            println("skip $key: could not rebuild or evaluate the fit: ", sprint(showerror, err))
-            continue
-        end
-        events, ks = Dict{String,Float64}(), Dict{String,Float64}()
-        start = 1
-        for (i, dttype) in enumerate(data.DTtypes)
-            counts = Float64.(data.DwellTimes[i])
-            p = Float64.(predicted[start:start+length(counts)-1])
-            start += length(counts)
-            q = counts ./ sum(counts)
-            cq, cp = cumsum(q), cumsum(p)
-            sq, sp = reverse(cumsum(reverse(q))), reverse(cumsum(reverse(p)))
-            events[dttype] = sum(counts)
-            ks[dttype] = maximum(abs.(cq .- cp))
-            for b in eachindex(counts)
-                push!(dists[F.dir], join((csv(F.folder), csv(key), dttype, csv(data.bins[i][b]), csv(q[b]), csv(p[b]),
-                                          csv(cq[b]), csv(cp[b]), csv(sq[b]), csv(sp[b])), ','))
-            end
-        end
-        sample, modelname, condition = parse_key(key, spec)
-        d = describe_model(modelname, spec)
-        meas = measures(F.dir, key)
-        k = length(param)
-        source = basename(dirname(string(first(spec[:datapath]))))
-        push!(rows, (folder=F.folder, dir=F.dir, key=key, source=source, sample=sample, condition=condition,
-                     model=modelname, d..., parameters=k, loglik=ll, AIC=2k - 2ll, WAIC=meas.waic, WAIC_SE=meas.waic_se,
-                     events_ON=get(events, "ON", NaN), events_OFF=get(events, "OFF", NaN),
-                     KS_ON=get(ks, "ON", NaN), KS_OFF=get(ks, "OFF", NaN), max_rhat=meas.max_rhat, min_ess=meas.min_ess,
-                     acceptance=meas.acceptance, loglik_measures=meas.loglik,
-                     data=join(string.(spec[:datapath]), ';'), rates_ml=join(csv.(Float64.(rml)), ';')))
-        QUIET || println(rpad(key, 36), " k=", lpad(k, 2), "  loglik ", lpad(round(ll; digits=2), 12),
-                         "  AIC ", lpad(round(2k - 2ll; digits=2), 12), "  WAIC ", lpad(round(meas.waic; digits=2), 12),
-                         "  KS ON/OFF ", round(get(ks, "ON", NaN); digits=4), "/", round(get(ks, "OFF", NaN); digits=4))
+"Rate labels of one unit exactly as StochasticGene writes them (rlabels_GRSM without a reporter: no noise labels)."
+unit_labels(transitions, R, S, unit) = vec(String.(StochasticGene.rlabels_GRSM(transitions, R, S, nothing, unit)))
+noise_labels(unit) = ["noiseparam$(unit)_$i" for i in 1:4]     # the 4 HMM noise parameters of a trace fit
+
+"""Trace-order entries (trace_label, dwell_index; 0 = noise, no dwell counterpart) of one dwell fit, and the
+dwell-fit labels in dwell order. Single unit: identity plus the 4 trace noise parameters. Hidden unit (dwell: unit 1
+hidden regime with R = 0, unit 2 promoter): promoter as unit 1 + noise, hidden as unit 2, then the couplings."""
+function rate_mapping(spec)
+    coupling = get(spec, :coupling, ())
+    if isempty(coupling)
+        dl = unit_labels(spec[:transitions], spec[:R], spec[:S], Symbol(""))
+        return vcat([(l, i) for (i, l) in enumerate(dl)], [(l, 0) for l in noise_labels("")]), dl
     end
+    G, R, S, tr = spec[:G], spec[:R], spec[:S], spec[:transitions]
+    (length(G) == 2 && R[1] == 0 && R[2] > 0) ||
+        error("coupled layout not recognised (expected unit 1 = hidden regime with R = 0, unit 2 = promoter)")
+    hidden = unit_labels(tr[1], R[1], S[1], 1)
+    promoter = unit_labels(tr[2], R[2], S[2], 2)
+    nh, np, nc = length(hidden), length(promoter), length(coupling[2])
+    coup = ["Coupling_$j" for j in 1:nc]
+    dl = vcat(hidden, promoter, coup)
+    trace = vcat([(l, nh + i) for (i, l) in enumerate(unit_labels(tr[2], R[2], S[2], 1))],
+                 [(l, 0) for l in noise_labels(1)],
+                 [(l, i) for (i, l) in enumerate(unit_labels(tr[1], R[1], S[1], 2))],
+                 [(l, nh + np + j) for (j, l) in enumerate(coup)])
+    return trace, dl
 end
-isempty(rows) && error("no dwell-time fits could be evaluated in $(join(ARGS, ", "))")
+
+"""rates.csv lines of one dwell fit (key, model, dwell_label, dwell_index, trace_label, trace_index, value_ml),
+after checking the generated dwell labels against the header of rates_<key>.txt."""
+function rate_lines(resultdir, key, modelname, spec, rml)
+    header = String.(strip.(split(readline(joinpath(resultdir, "rates_$key.txt")), ',')))
+    trace, dl = rate_mapping(spec)
+    dl == header || error("generated dwell labels $(join(dl, ' ')) differ from the rates file header $(join(header, ' '))")
+    length(rml) == length(dl) || error("$(length(rml)) ML rates for $(length(dl)) labels")
+    check_trace_header(key, modelname, first.(trace))
+    return [join((csv(key), csv(modelname), j == 0 ? "" : dl[j], j == 0 ? "" : string(j), l, string(i),
+                  j == 0 ? "" : csv(Float64(rml[j]))), ',') for (i, (l, j)) in enumerate(trace)]
+end
+
+const CHECK_TRACE = envstr("SG_CHECK_TRACE_FOLDER", "")
+"SG_CHECK_TRACE_FOLDER: compare the trace labels with the first block of the trace fit's rates file header."
+function check_trace_header(key, modelname, labels)
+    isempty(CHECK_TRACE) && return
+    f = joinpath(resultdir_of(CHECK_TRACE), "rates_" * replace(key, "-dt-" => "-tr-") * ".txt")
+    isfile(f) || return
+    h = String.(strip.(split(readline(f), ',')))
+    block = replace.(h[1:min(length(labels), length(h))], r"^hyper_" => "")
+    println("  trace-label check $key vs $(basename(f)): ", block == labels ? "OK" :
+            "DIFFERS\n    mapped: $(join(labels, ' '))\n    file:   $(join(block, ' '))")
+end
 
 # ------------------------------------------------------------------------------------------
-# deltas and ranks within each set of histograms (source x sample x condition)
+# A. evaluate every dwell-time fit
 # ------------------------------------------------------------------------------------------
 setkey(r) = (r.source, r.sample, r.condition)
 function delta_rank(vals)
@@ -220,52 +318,138 @@ function delta_rank(vals)
     end
     return vals .- best, rank
 end
-delta = Dict{Int,NTuple{4,Any}}()
-nset = Dict{Int,Int}()
-for s in unique(setkey.(rows))
-    idx = findall(r -> setkey(r) == s, rows)
-    dA, rA = delta_rank([rows[i].AIC for i in idx])
-    dW, rW = delta_rank([rows[i].WAIC for i in idx])
-    for (j, i) in enumerate(idx)
-        delta[i] = (dA[j], dW[j], rA[j], rW[j])
-        nset[i] = length(idx)
-    end
-end
 
 const HEADER = "folder,analysis,key,source,sample,condition,model,config,topology,hidden_targets,G,R,S,insertstep," *
                "parameters,loglik,AIC,WAIC,WAIC_SE,delta_AIC,delta_WAIC,rank_AIC,rank_WAIC,n_models," *
                "events_ON,events_OFF,KS_ON,KS_OFF,max_rhat,min_ess,acceptance,loglik_measures,data,rates_ml"
-for F in FOLDERS
-    idx = findall(r -> r.dir == F.dir, rows)
-    isempty(idx) && (println("no dwell-time fits evaluated in $(F.dir)"); continue)
-    sort!(idx; by=i -> (setkey(rows[i])..., delta[i][3] == 0 ? typemax(Int) : delta[i][3]))
-    out = mkpath(joinpath(F.dir, "dwelltime_report"))
-    open(joinpath(out, "fits.csv"), "w") do io
-        println(io, HEADER)
-        for i in idx
-            r = rows[i]
-            dA, dW, rA, rW = delta[i]
-            println(io, join((csv(r.folder), "dwelltime", csv(r.key), csv(r.source), csv(r.sample), csv(r.condition),
-                              csv(r.model), csv(r.config), csv(r.topology), csv(r.targets), csv(r.G), csv(r.R), csv(r.S),
-                              csv(r.insertstep), csv(r.parameters), csv(r.loglik), csv(r.AIC), csv(r.WAIC), csv(r.WAIC_SE),
-                              csv(dA), csv(dW), rA == 0 ? "NA" : string(rA), rW == 0 ? "NA" : string(rW), string(nset[i]),
-                              csv(r.events_ON), csv(r.events_OFF), csv(r.KS_ON), csv(r.KS_OFF), csv(r.max_rhat),
-                              csv(r.min_ess), csv(r.acceptance), csv(r.loglik_measures), csv(r.data), csv(r.rates_ml)), ','))
+
+"Analysis A: evaluate the dwell-time fits of FOLDERS and write <folder>/dwelltime_report/{fits,distributions,rates}.csv."
+function dwell_fit_report(FOLDERS)
+    rows = NamedTuple[]
+    dists = Dict{String,Vector{String}}()                    # folder => distribution lines
+    ratel = Dict{String,Vector{String}}()                    # folder => rates.csv lines
+    for F in FOLDERS
+        dists[F.dir] = String[]
+        ratel[F.dir] = String[]
+        for key in F.keys
+            spec = StochasticGene.read_run_spec(joinpath(F.dir, "info_$key.jld2"))
+            if get(spec, :datatype, "") != "dwelltime"
+                println("skip $key: not a dwell-time fit (datatype $(get(spec, :datatype, "?")))")
+                continue
+            end
+            local data, model, rml, param, ll, predicted
+            try
+                data, model, rml = data_and_model(F.dir, key, spec)
+                # review fix: evaluation moved inside the try, so one fit that cannot be evaluated is skipped
+                # instead of aborting the report of every folder
+                param = StochasticGene.get_param(model)
+                ll = StochasticGene.loglikelihood(param, data, model)[1]
+                predicted = StochasticGene.predictedfn(param, data, model)
+                length(predicted) == sum(length, data.DwellTimes) ||
+                    error("$key: $(length(predicted)) predicted bins for $(sum(length, data.DwellTimes)) data bins")
+            catch err
+                println("skip $key: could not rebuild or evaluate the fit: ", sprint(showerror, err))
+                continue
+            end
+            events, ks = Dict{String,Float64}(), Dict{String,Float64}()
+            start = 1
+            for (i, dttype) in enumerate(data.DTtypes)
+                counts = Float64.(data.DwellTimes[i])
+                p = Float64.(predicted[start:start+length(counts)-1])
+                start += length(counts)
+                q = counts ./ sum(counts)
+                cq, cp = cumsum(q), cumsum(p)
+                sq, sp = reverse(cumsum(reverse(q))), reverse(cumsum(reverse(p)))
+                events[dttype] = sum(counts)
+                ks[dttype] = maximum(abs.(cq .- cp))
+                for b in eachindex(counts)
+                    push!(dists[F.dir], join((csv(F.folder), csv(key), dttype, csv(data.bins[i][b]), csv(q[b]), csv(p[b]),
+                                              csv(cq[b]), csv(cp[b]), csv(sq[b]), csv(sp[b])), ','))
+                end
+            end
+            sample, modelname, condition = parse_key(key, spec)
+            try
+                append!(ratel[F.dir], rate_lines(F.dir, key, modelname, spec, rml))
+            catch err
+                println("$key: rates.csv rows not written: ", sprint(showerror, err))
+            end
+            d = describe_model(modelname, spec)
+            meas = measures(F.dir, key)
+            k = length(param)
+            source = basename(dirname(string(first(spec[:datapath]))))
+            push!(rows, (folder=F.folder, dir=F.dir, key=key, source=source, sample=sample, condition=condition,
+                         model=modelname, d..., parameters=k, loglik=ll, AIC=2k - 2ll, WAIC=meas.waic, WAIC_SE=meas.waic_se,
+                         events_ON=get(events, "ON", NaN), events_OFF=get(events, "OFF", NaN),
+                         KS_ON=get(ks, "ON", NaN), KS_OFF=get(ks, "OFF", NaN), max_rhat=meas.max_rhat, min_ess=meas.min_ess,
+                         acceptance=meas.acceptance, loglik_measures=meas.loglik,
+                         data=join(string.(spec[:datapath]), ';'), rates_ml=join(csv.(Float64.(rml)), ';')))
+            QUIET || println(rpad(key, 36), " k=", lpad(k, 2), "  loglik ", lpad(round(ll; digits=2), 12),
+                             "  AIC ", lpad(round(2k - 2ll; digits=2), 12), "  WAIC ", lpad(round(meas.waic; digits=2), 12),
+                             "  KS ON/OFF ", round(get(ks, "ON", NaN); digits=4), "/", round(get(ks, "OFF", NaN); digits=4))
         end
     end
-    open(joinpath(out, "distributions.csv"), "w") do io
-        println(io, "folder,key,dttype,time,data_pdf,model_pdf,data_cdf,model_cdf,data_survival,model_survival")
-        foreach(l -> println(io, l), dists[F.dir])
-    end
-    println("wrote ", joinpath(out, "fits.csv"), " (", length(idx), " fits) and distributions.csv")
-end
+    isempty(rows) && error("no dwell-time fits could be evaluated in $(join(getfield.(FOLDERS, :folder), ", "))")
 
-# Best model of every set (by AIC), for a quick look.
-println("\nbest by AIC within each set of histograms:")
-for s in sort(unique(setkey.(rows)))
-    idx = findall(r -> setkey(r) == s, rows)
-    i = idx[argmin([delta[j][3] == 0 ? typemax(Int) : delta[j][3] for j in idx])]
-    nc = count(j -> rows[j].max_rhat > 1.1, idx)
-    println("  ", rpad(join(s, '/'), 28), rpad(rows[i].model, 16), " AIC ", round(rows[i].AIC; digits=1),
-            "  (", length(idx), " models", nc > 0 ? ", $nc with max Rhat > 1.1" : "", ")")
+    # ------------------------------------------------------------------------------------------
+    # deltas and ranks within each set of histograms (source x sample x condition)
+    # ------------------------------------------------------------------------------------------
+    delta = Dict{Int,NTuple{4,Any}}()
+    nset = Dict{Int,Int}()
+    for s in unique(setkey.(rows))
+        idx = findall(r -> setkey(r) == s, rows)
+        dA, rA = delta_rank([rows[i].AIC for i in idx])
+        dW, rW = delta_rank([rows[i].WAIC for i in idx])
+        for (j, i) in enumerate(idx)
+            delta[i] = (dA[j], dW[j], rA[j], rW[j])
+            nset[i] = length(idx)
+        end
+    end
+
+    for F in FOLDERS
+        idx = findall(r -> r.dir == F.dir, rows)
+        isempty(idx) && (println("no dwell-time fits evaluated in $(F.dir)"); continue)
+        sort!(idx; by=i -> (setkey(rows[i])..., delta[i][3] == 0 ? typemax(Int) : delta[i][3]))
+        out = mkpath(joinpath(F.dir, "dwelltime_report"))
+        open(joinpath(out, "fits.csv"), "w") do io
+            println(io, HEADER)
+            for i in idx
+                r = rows[i]
+                dA, dW, rA, rW = delta[i]
+                println(io, join((csv(r.folder), "dwelltime", csv(r.key), csv(r.source), csv(r.sample), csv(r.condition),
+                                  csv(r.model), csv(r.config), csv(r.topology), csv(r.targets), csv(r.G), csv(r.R), csv(r.S),
+                                  csv(r.insertstep), csv(r.parameters), csv(r.loglik), csv(r.AIC), csv(r.WAIC), csv(r.WAIC_SE),
+                                  csv(dA), csv(dW), rA == 0 ? "NA" : string(rA), rW == 0 ? "NA" : string(rW), string(nset[i]),
+                                  csv(r.events_ON), csv(r.events_OFF), csv(r.KS_ON), csv(r.KS_OFF), csv(r.max_rhat),
+                                  csv(r.min_ess), csv(r.acceptance), csv(r.loglik_measures), csv(r.data), csv(r.rates_ml)), ','))
+            end
+        end
+        open(joinpath(out, "distributions.csv"), "w") do io
+            println(io, "folder,key,dttype,time,data_pdf,model_pdf,data_cdf,model_cdf,data_survival,model_survival")
+            foreach(l -> println(io, l), dists[F.dir])
+        end
+        open(joinpath(out, "rates.csv"), "w") do io
+            println(io, "key,model,dwell_label,dwell_index,trace_label,trace_index,value_ml")
+            foreach(l -> println(io, l), ratel[F.dir])
+        end
+        println("wrote ", joinpath(out, "fits.csv"), " (", length(idx), " fits), distributions.csv and rates.csv")
+    end
+
+    # Best model of every set (by AIC), for a quick look.
+    println("\nbest by AIC within each set of histograms:")
+    for s in sort(unique(setkey.(rows)))
+        idx = findall(r -> setkey(r) == s, rows)
+        i = idx[argmin([delta[j][3] == 0 ? typemax(Int) : delta[j][3] for j in idx])]
+        nc = count(j -> rows[j].max_rhat > 1.1, idx)
+        println("  ", rpad(join(s, '/'), 28), rpad(rows[i].model, 16), " AIC ", round(rows[i].AIC; digits=1),
+                "  (", length(idx), " models", nc > 0 ? ", $nc with max Rhat > 1.1" : "", ")")
+    end
+end   # dwell_fit_report
+
+# ------------------------------------------------------------------------------------------
+# run: A for the dwell-time-fit folders, B for the trace-fit folders (separate outputs)
+# ------------------------------------------------------------------------------------------
+isempty(FOLDERS) || dwell_fit_report(FOLDERS)
+if !isempty(TRACE_FOLDERS)
+    isempty(FOLDERS) || println("\n==== trace fits: dwells of the decoded experiment vs decoded simulations ====")
+    trace_dwell_report(TRACE_FOLDERS; quiet=QUIET)
 end

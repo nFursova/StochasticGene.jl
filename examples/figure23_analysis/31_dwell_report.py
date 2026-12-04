@@ -1,24 +1,41 @@
 #!/usr/bin/env python3
-"""Report: ON/OFF dwell-time histograms against the fitted models, and which models fit best (step 2 of 2).
-Copy of dwelltime_report.py for the Figure 2/3 dwell-time fits; reads the CSVs of 31_dwell_report.jl (its
-distributions.csv names the probability columns data_pdf / model_pdf) and also the older dwelltime_report.jl CSVs.
+"""Plots of the ON/OFF dwell-time report (step 2 of 2, after 31_dwell_report.jl), in two SEPARATE PDF files:
+the dwell-time fits (fitted to the ON/OFF histograms) and the trace fits (decoded experiment vs decoded simulations).
 
-    python3 31_dwell_report.py RESULTFOLDER [RESULTFOLDER ...] [--out dwelltime_report.pdf] [--root SG_ROOT]
+    python3 31_dwell_report.py FOLDER [FOLDER ...] --out report.pdf [--root SG_ROOT] [--dwell | --trace]
 
-Reads <RESULTFOLDER>/dwelltime_report/fits.csv and distributions.csv written by 31_dwell_report.jl (RESULTFOLDER under
-<root>/results, or an absolute path). Fits are compared only with fits of the same histograms (same source, sample
-and condition, i.e. the same data files); folders with fits of the same histograms (for example the expanded
-topologies and the splicing models of the enhancer) are compared together.
+FOLDER: a results folder under <root>/results (root: --root, else $SG_ROOT, else /data/Larsonlab/Nadya/StochasticGene)
+or an absolute path. Each folder is recognised by what 31_dwell_report.jl wrote into it:
+  dwell-time-fit folder  <FOLDER>/dwelltime_report/fits.csv + distributions.csv
+  trace-fit folder       <FOLDER>/fig23_sim/dwell_report/trace_dwell_fits.csv + trace_dwell_distributions.csv
+                         (or <FOLDER>/dwell_report/... when FOLDER is the fig23_sim folder itself)
+--dwell / --trace use only that kind (a folder without it is an error). Outputs, next to --out (report.pdf):
+  report_dwellfits.pdf  + report_dwellfits_model_ranking.csv   when any dwell-time-fit folder is given
+  report_tracefits.pdf  + report_tracefits_model_ranking.csv   when any trace-fit folder is given
+The two analyses are never mixed (separate files, separate rankings).
 
-For every set of histograms, two pages:
-  1. the models ranked by AIC: delta AIC (AIC minus the best AIC; below 2 = as good as the best, above 10 = clearly
-     worse), Akaike weight, Kolmogorov-Smirnov distance of ON and OFF (largest gap between the data and model CDFs,
-     independent of the number of parameters), and the largest Rhat (above 1.1 = the chains have not converged)
-  2. ON and OFF: data (points) and models (lines; the three best by AIC in colour), as probability per bin and as
-     survival (fraction of dwell times in this bin or later), both on a log scale
-Also writes model_ranking.csv (next to the PDF): every fit with its delta AIC and weight within its histograms.
+Dwell-time fits (report_dwellfits.pdf). Fits are compared only with fits of the same histograms (same source, sample
+and condition, i.e. the same data files); folders with fits of the same histograms are compared together. Per set of
+histograms (dataset):
+  1. ranking page: models ranked by AIC: delta AIC (below 2 = as good as the best, above 10 = clearly worse), delta
+     WAIC, Akaike weight, KS distance ON / OFF (largest gap between the data and model CDFs), largest Rhat (above 1.1 =
+     not converged), number of parameters
+  2. overview page: ON and OFF, data (points) and every model (lines; the three best by AIC in colour), probability
+     per bin and survival, log scale
+  3. model pages, two models per page in order of delta AIC: per model 2 rows (ON, OFF) x 3 columns (PDF, CDF,
+     survival), data (points) vs the fitted model (line); title: key, dAIC, dWAIC, KS ON/OFF, Rhat
+Trace fits (report_tracefits.pdf). Per folder and dataset (condition x sample, joint fits separately):
+  1. ranking page: models ranked by AIC_sim (simulation-based: -2 sum_k n_k log p_k + 2 n_params, p_k the pooled
+     pmf of the decoded simulations), with LL per event, p_KS and p_LL (Monte-Carlo goodness of fit; small = the
+     experiment is unlike the model's own simulations), band coverage ON / OFF and the trace fit's own delta AIC
+  2. model pages, two models per page in order of delta AIC_sim: 2 rows (ON, OFF) x 3 columns (PDF, CDF, survival):
+     decoded experiment (points), decoded simulations (mean over simulations = line, 2.5-97.5% band over
+     simulations = shading), simulated truth before decoding (pooled, thin dashed); title: key, dAIC_sim, LL/event,
+     p_KS and coverage ON/OFF, trace-fit dAIC
+PDF and survival on a log y axis (zeros and values below 1e-5 of the largest left out); CDF linear.
+The metric definitions are in the header of 31_dwell_report.jl.
 """
-import argparse, os
+import argparse, itertools, os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -27,25 +44,86 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 
-BEST = ["#d1495b", "#2a78d6", "#3c9d5d"]     # the three best models
+BEST = ["#d1495b", "#2a78d6", "#3c9d5d"]     # the three best models (validated categorical order)
 OTHER = "#c8c8c8"
+DATA = "black"
+MODEL = "#d1495b"                            # dwell fits: fitted model
+SIM = "#2a78d6"                              # trace fits: decoded simulations
+TRUTH = "#555555"                            # trace fits: simulated truth
+KINDS = ["pdf", "cdf", "survival"]
+YLABEL = {"pdf": "probability per bin", "cdf": "fraction in this bin or earlier",
+          "survival": "fraction in this bin or later"}
 
 
-def read(folders, root):
-    fits, dists = [], []
+# ------------------------------------------------------------------------------------------------
+# reading
+# ------------------------------------------------------------------------------------------------
+def folder_path(folder, root):
+    return Path(folder) if os.path.isabs(folder) else Path(root) / "results" / folder
+
+
+def trace_report_dir(path):
+    for d in (path / "fig23_sim" / "dwell_report", path / "dwell_report"):
+        if (d / "trace_dwell_fits.csv").exists():
+            return d
+    return None
+
+
+def classify(folders, root, force):
+    dwell, trace = [], []
     for folder in folders:
-        path = Path(folder) if os.path.isabs(folder) else Path(root) / "results" / folder
+        path = folder_path(folder, root)
+        has_dwell = (path / "dwelltime_report" / "fits.csv").exists()
+        tdir = trace_report_dir(path)
+        if force == "dwell":
+            if not has_dwell:
+                raise SystemExit(f"{path / 'dwelltime_report' / 'fits.csv'} not found: run 31_dwell_report.jl {folder} first")
+            dwell.append(path)
+        elif force == "trace":
+            if tdir is None:
+                raise SystemExit(f"no trace_dwell_fits.csv under {path}: run 31_dwell_report.jl {folder} first")
+            trace.append(tdir)
+        elif tdir is not None:
+            trace.append(tdir)
+        elif has_dwell:
+            dwell.append(path)
+        else:
+            raise SystemExit(f"{path}: neither dwelltime_report/fits.csv nor fig23_sim/dwell_report/trace_dwell_fits.csv; "
+                             f"run 31_dwell_report.jl {folder} first")
+    return dwell, trace
+
+
+def read_dwell(paths):
+    fits, dists = [], []
+    for path in paths:
         report = path / "dwelltime_report"
-        if not (report / "fits.csv").exists():
-            raise SystemExit(f"{report / 'fits.csv'} not found: run 31_dwell_report.jl {folder} first")
         f = pd.read_csv(report / "fits.csv")
         d = pd.read_csv(report / "distributions.csv").rename(columns={"data_pdf": "data", "model_pdf": "model"})
         f["folder"] = d["folder"] = path.name
         fits.append(f)
         dists.append(d)
+    dists = pd.concat(dists, ignore_index=True)
+    # older dwelltime_report.jl CSVs have only the probabilities: derive cdf and survival
+    if "data_cdf" not in dists.columns:
+        dists = dists.sort_values(["folder", "key", "dttype", "time"])
+        g = dists.groupby(["folder", "key", "dttype"], sort=False)
+        for col in ("data", "model"):
+            dists[f"{col}_cdf"] = g[col].cumsum()
+            dists[f"{col}_survival"] = 1 - dists[f"{col}_cdf"] + dists[col]
+    return pd.concat(fits, ignore_index=True), dists
+
+
+def read_trace(dirs):
+    fits, dists = [], []
+    for d in dirs:
+        fits.append(pd.read_csv(d / "trace_dwell_fits.csv"))
+        dists.append(pd.read_csv(d / "trace_dwell_distributions.csv"))
     return pd.concat(fits, ignore_index=True), pd.concat(dists, ignore_index=True)
 
 
+# ------------------------------------------------------------------------------------------------
+# dwell-time fits: ranking and overview (unchanged pages of the previous report)
+# ------------------------------------------------------------------------------------------------
 def rank(fits):
     """Delta AIC and Akaike weight within each set of histograms; label = model, plus the folder where the same model
     name was fitted in two folders."""
@@ -66,28 +144,37 @@ def title_of(group):
     return f"{source} histograms, {name[0]}, {name[1] if len(name) > 1 else ''}"
 
 
+def bar_ranking(ax, labels, delta, texts, xlabel):
+    n = len(labels)
+    y = np.arange(n)[::-1]
+    colours = [BEST[i] if i < 3 else "#7a7a7a" for i in range(n)]
+    d = np.where(np.isfinite(delta), np.maximum(delta, 0), np.nan)
+    ax.barh(y, np.nan_to_num(d, nan=0) + 1, color=colours, height=0.7)
+    ax.set_xscale("log")
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels, fontsize=8)
+    ax.axvline(3, color="black", lw=0.6, ls=":")      # delta = 2
+    ax.axvline(11, color="black", lw=0.6, ls="--")    # delta = 10
+    ax.set_xlabel(xlabel)
+    for yi, t in zip(y, texts):
+        ax.text(1.03, yi, t, va="center", fontsize=7, family="monospace", transform=ax.get_yaxis_transform())
+
+
 def ranking_page(group, title):
     n = len(group)
     fig, ax = plt.subplots(figsize=(13, max(3.0, 0.32 * n + 1.6)))
-    y = np.arange(n)[::-1]
-    delta = group["delta_AIC"].to_numpy()
-    colours = [BEST[i] if i < 3 else "#7a7a7a" for i in range(n)]
-    ax.barh(y, np.maximum(delta, 0) + 1, color=colours, height=0.7)
-    ax.set_xscale("log")
-    ax.set_yticks(y)
-    ax.set_yticklabels(group["label"], fontsize=8)
-    ax.axvline(3, color="black", lw=0.6, ls=":")      # delta AIC = 2
-    ax.axvline(11, color="black", lw=0.6, ls="--")    # delta AIC = 10
-    ax.set_xlabel("delta AIC + 1 (log scale; dotted = delta AIC 2, dashed = 10)")
-    for yi, (_, row) in zip(y, group.iterrows()):
+    texts = []
+    for _, row in group.iterrows():
         flag = "  not converged" if row["max_rhat"] > 1.1 else ""
         dwaic = f'   dWAIC {row["delta_WAIC"]:8.1f}' if "delta_WAIC" in row and pd.notna(row["delta_WAIC"]) else ""
-        ax.text(1.03, yi, f'dAIC {row["delta_AIC"]:8.1f}{dwaic}   w {row["weight"]:.2f}   KS ON {row["KS_ON"]:.3f}   '
-                f'KS OFF {row["KS_OFF"]:.3f}   Rhat {row["max_rhat"]:.2f}   k {row["parameters"]}{flag}',
-                va="center", fontsize=7, family="monospace", transform=ax.get_yaxis_transform())
+        texts.append(f'dAIC {row["delta_AIC"]:8.1f}{dwaic}   w {row["weight"]:.2f}   KS ON {row["KS_ON"]:.3f}   '
+                     f'KS OFF {row["KS_OFF"]:.3f}   Rhat {row["max_rhat"]:.2f}   k {row["parameters"]}{flag}')
+    bar_ranking(ax, group["label"], group["delta_AIC"].to_numpy(), texts,
+                "delta AIC + 1 (log scale; dotted = delta AIC 2, dashed = 10)")
     events = f'{group["events_ON"].iloc[0]:.0f} ON and {group["events_OFF"].iloc[0]:.0f} OFF events'
-    ax.set_title(f"{title}: models ranked by AIC ({events})", fontsize=10, loc="left")
-    fig.subplots_adjust(left=0.17, right=0.42)
+    ax.set_title(f"DWELL-TIME FITS. {title}: models ranked by AIC ({events})", fontsize=10, loc="left")
+    h = fig.get_size_inches()[1]
+    fig.subplots_adjust(left=0.17, right=0.42, bottom=0.7 / h, top=1 - 0.45 / h)
     return fig
 
 
@@ -123,28 +210,232 @@ def distribution_page(group, dists, title):
             ax.set_ylabel("probability per bin" if kind == "probability" else "fraction in this bin or later")
             ax.set_title(f"{dttype} times, {kind}", fontsize=9)
     axes[0, 0].legend(fontsize=7, frameon=False)
-    fig.suptitle(f"{title}: data and models (grey = the other models)", fontsize=10, x=0.01, ha="left")
+    fig.suptitle(f"DWELL-TIME FITS. {title}: data and models (grey = the other models)", fontsize=10, x=0.01, ha="left")
     fig.tight_layout()
     return fig
+
+
+# ------------------------------------------------------------------------------------------------
+# per-model pages (both kinds): two models per page, each 2 rows (ON, OFF) x 3 columns (PDF, CDF, survival)
+# ------------------------------------------------------------------------------------------------
+def logmask(v, ref=None):
+    """Values a log axis can show: > 1e-5 of the largest of ref (default v), else NaN."""
+    v = np.asarray(v, float)
+    r = np.asarray(v if ref is None else ref, float)
+    top = np.nanmax(r) if np.any(np.isfinite(r)) else np.nan
+    return np.where(np.isfinite(v) & (v > 1e-5 * top), v, np.nan)
+
+
+def short_folder(folder):
+    """Results-folder name for titles: the last path component, skipping fig23_sim / dwell_report."""
+    parts = [x for x in str(folder).replace("\\", "/").split("/") if x and x not in ("fig23_sim", "dwell_report")]
+    return parts[-1] if parts else str(folder)
+
+
+def model_pages(blocks, draw, suptitle):
+    """blocks: list of (block title, payload); two per page. draw(axes 2x3, payload) fills one block. Yields one
+    figure per page (saved and closed by the caller before the next is drawn)."""
+    for start in range(0, len(blocks), 2):
+        fig = plt.figure(figsize=(11, 13.5))
+        head, *subs = fig.subfigures(3, 1, height_ratios=[0.035, 1, 1], hspace=0.02)
+        head.text(0.01, 0.5, suptitle, fontsize=9, ha="left", va="center", color="#444444")
+        for j, sub in enumerate(subs):
+            if start + j >= len(blocks):
+                sub.set_facecolor("none")
+                continue
+            title, payload = blocks[start + j]
+            axes = sub.subplots(2, 3)
+            draw(axes, payload)
+            sub.suptitle(title, fontsize=9, x=0.01, ha="left", family="monospace")
+            handles, labels = axes[0, 0].get_legend_handles_labels()
+            # legend below the block, so it never collides with the (long) block title
+            sub.legend(handles, labels, loc="lower center", fontsize=7.5, frameon=False, ncol=4,
+                       bbox_to_anchor=(0.5, 0.0))
+            sub.subplots_adjust(left=0.08, right=0.98, top=0.88, bottom=0.13, hspace=0.42, wspace=0.28)
+        yield fig
+
+
+def style_axis(ax, kind, dttype, xlabel):
+    if kind != "cdf":
+        ax.set_yscale("log")
+    else:
+        ax.set_ylim(-0.02, 1.02)
+    ax.set_title(f"{dttype}, {kind.upper() if kind != 'survival' else 'survival'}", fontsize=8)
+    ax.set_xlabel(xlabel, fontsize=7)
+    ax.set_ylabel(YLABEL[kind], fontsize=7)
+    ax.tick_params(labelsize=7)
+
+
+def xmax_of(t, *pdfs):
+    """Last time at which any of the probabilities is visible on the log axis (same x range for a row)."""
+    shown_any = np.zeros(len(t), bool)
+    for p in pdfs:
+        shown_any |= np.isfinite(logmask(p))
+    return t[shown_any].max() if shown_any.any() else t.max()
+
+
+def draw_dwell_block(axes, payload):
+    d = payload
+    for r, dttype in enumerate(["ON", "OFF"]):
+        dd = d[d["dttype"] == dttype].sort_values("time")
+        for c, kind in enumerate(KINDS):
+            ax = axes[r, c]
+            if dd.empty:
+                ax.set_axis_off()
+                continue
+            dcol, mcol = ("data", "model") if kind == "pdf" else (f"data_{kind}", f"model_{kind}")
+            y_d, y_m = dd[dcol].to_numpy(), dd[mcol].to_numpy()
+            if kind != "cdf":
+                y_d, y_m = logmask(y_d), logmask(y_m)
+            ax.plot(dd["time"], y_d, "o", ms=2.8, color=DATA, label="data (histogram)", zorder=5)
+            ax.plot(dd["time"], y_m, color=MODEL, lw=1.6, label="fitted model", zorder=4)
+            style_axis(ax, kind, dttype, "dwell time (histogram units)")
+            ax.set_xlim(0, 1.03 * xmax_of(dd["time"].to_numpy(), dd["data"].to_numpy(), dd["model"].to_numpy()))
+
+
+def dwell_model_pages(group, dists, title):
+    blocks = []
+    for _, fit in group.iterrows():
+        d = dists[(dists["folder"] == fit["folder"]) & (dists["key"] == fit["key"])]
+        flag = "  NOT CONVERGED" if fit["max_rhat"] > 1.1 else ""
+        dw = f'{fit["delta_WAIC"]:.1f}' if "delta_WAIC" in fit and pd.notna(fit["delta_WAIC"]) else "NA"
+        t = (f'{fit["key"]}   [{short_folder(fit["folder"])}]\n'
+             f'dAIC {fit["delta_AIC"]:.1f}   dWAIC {dw}   KS ON {fit["KS_ON"]:.3f}   KS OFF {fit["KS_OFF"]:.3f}   '
+             f'Rhat {fit["max_rhat"]:.2f}   k {fit["parameters"]}{flag}')
+        blocks.append((t, d))
+    yield from model_pages(blocks, draw_dwell_block,
+                       f"DWELL-TIME FITS. {title}: experimental histogram (points) vs fitted model (line), "
+                       f"ordered by delta AIC")
+
+
+def draw_trace_block(axes, payload):
+    d = payload
+    for r, dttype in enumerate(["ON", "OFF"]):
+        dd = d[d["dttype"] == dttype].sort_values("time")
+        for c, kind in enumerate(KINDS):
+            ax = axes[r, c]
+            if dd.empty:
+                ax.set_axis_off()
+                continue
+            t = dd["time"].to_numpy()
+            e = dd[f"exp_{kind}"].to_numpy()
+            mean = dd[f"sim_mean_{kind}"].to_numpy()
+            lo, hi = dd[f"sim_q025_{kind}"].to_numpy(), dd[f"sim_q975_{kind}"].to_numpy()
+            tr = dd[f"truth_{kind}"].to_numpy()
+            if kind != "cdf":
+                ref = np.concatenate([mean, e])
+                floor = 1e-5 * np.nanmax(ref)
+                e, mean, tr = logmask(e, ref), logmask(mean, ref), logmask(tr, ref)
+                show = hi > floor
+                lo = np.where(show, np.maximum(lo, floor), np.nan)
+                hi = np.where(show, hi, np.nan)
+            ax.fill_between(t, lo, hi, color=SIM, alpha=0.22, lw=0, label="decoded sims, 95% band", zorder=1)
+            ax.plot(t, mean, color=SIM, lw=1.6, label="decoded sims, mean", zorder=3)
+            ax.plot(t, tr, color=TRUTH, lw=0.8, ls="--", label="simulated truth", zorder=2)
+            ax.plot(t, e, "o", ms=2.8, color=DATA, label="decoded experiment", zorder=5)
+            if kind != "cdf":
+                vals = np.concatenate([v[np.isfinite(v)] for v in (e, mean)])
+                if vals.size:
+                    ax.set_ylim(vals.min() / 3, 1.5 * vals.max())
+            style_axis(ax, kind, dttype, "dwell time (min)")
+            ax.set_xlim(0, 1.03 * xmax_of(t, dd["exp_pdf"].to_numpy(), dd["sim_mean_pdf"].to_numpy()))
+
+
+def fmt(v, spec):
+    return "NA" if pd.isna(v) else format(v, spec)
+
+
+def trace_model_pages(group, dists, title):
+    blocks = []
+    for _, fit in group.iterrows():
+        d = dists[(dists["folder"] == fit["folder"]) & (dists["key"] == fit["key"])]
+        conv = "" if pd.isna(fit.get("trace_max_rhat")) or fit["trace_max_rhat"] <= 1.1 else "  (trace fit not converged)"
+        t = (f'{fit["key"]}   [{short_folder(fit["folder"])}]   {fit["nsim"]:.0f} sims, n_params {fmt(fit["n_params"], ".0f")}\n'
+             f'dAIC_sim {fmt(fit["delta_AIC_sim"], ".1f")}   LL/event {fmt(fit["LL_per_event"], ".3f")}   '
+             f'p_KS ON/OFF {fmt(fit["p_KS_ON"], ".2f")}/{fmt(fit["p_KS_OFF"], ".2f")}   '
+             f'p_LL ON/OFF {fmt(fit["p_LL_ON"], ".2f")}/{fmt(fit["p_LL_OFF"], ".2f")}\n'
+             f'coverage ON/OFF {fmt(fit["coverage_ON"], ".2f")}/{fmt(fit["coverage_OFF"], ".2f")}   '
+             f'KS ON/OFF {fmt(fit["KS_ON"], ".3f")}/{fmt(fit["KS_OFF"], ".3f")}   '
+             f'trace-fit dAIC {fmt(fit["trace_delta_AIC"], ".1f")}{conv}')
+        blocks.append((t, d))
+    yield from model_pages(blocks, draw_trace_block,
+                       f"TRACE FITS. {title}: decoded experimental dwells (points) vs decoded simulations "
+                       f"(mean, 95% band), simulated truth dashed; ordered by delta AIC_sim")
+
+
+def trace_ranking_page(group, title):
+    n = len(group)
+    fig, ax = plt.subplots(figsize=(14, max(3.0, 0.32 * n + 1.8)))
+    texts = []
+    for _, r in group.iterrows():
+        texts.append(f'dAIC_sim {fmt(r["delta_AIC_sim"], "8.1f")}   LL/ev {fmt(r["LL_per_event"], "6.3f")}   '
+                     f'p_KS {fmt(r["p_KS_ON"], ".2f")}/{fmt(r["p_KS_OFF"], ".2f")}   '
+                     f'p_LL {fmt(r["p_LL_ON"], ".2f")}/{fmt(r["p_LL_OFF"], ".2f")}   '
+                     f'cov {fmt(r["coverage_ON"], ".2f")}/{fmt(r["coverage_OFF"], ".2f")}   '
+                     f'trace dAIC {fmt(r["trace_delta_AIC"], "8.1f")}   k {fmt(r["n_params"], ".0f")}   '
+                     f'events {fmt(r["events_ON_exp"], ".0f")}/{fmt(r["events_OFF_exp"], ".0f")}')
+    bar_ranking(ax, group["model"], group["delta_AIC_sim"].to_numpy(), texts,
+                "delta AIC_sim + 1 (log scale; dotted = 2, dashed = 10)")
+    ax.set_title(f"TRACE FITS. {title}: models ranked by AIC_sim (decoded experimental dwells under the pooled "
+                 f"decoded simulations); pairs are ON/OFF", fontsize=10, loc="left")
+    h = fig.get_size_inches()[1]
+    fig.text(0.01, 0.15 / h, "Each model decodes the experimental traces itself, so the experimental dwells (events) can "
+             "differ between models. p_KS / p_LL >= 1/(1 + simulations).", fontsize=7, color="#444444")
+    fig.subplots_adjust(left=0.12, right=0.36, bottom=0.85 / h, top=1 - 0.45 / h)
+    return fig
+
+
+# ------------------------------------------------------------------------------------------------
+def with_suffix(out, tag, ext):
+    return out.with_name(f"{out.stem}_{tag}{ext}")
+
+
+def dwell_report(paths, out):
+    fits, dists = read_dwell(paths)
+    fits = rank(fits)
+    pdf_path = with_suffix(out, "dwellfits", ".pdf")
+    fits.drop(columns="label").to_csv(with_suffix(out, "dwellfits_model_ranking", ".csv"), index=False)
+    with PdfPages(pdf_path) as pdf:
+        for _, group in fits.groupby("data", sort=False):
+            title = title_of(group)
+            for figure in itertools.chain([ranking_page(group, title), distribution_page(group, dists, title)],
+                                          dwell_model_pages(group, dists, title)):
+                pdf.savefig(figure)
+                plt.close(figure)
+    print(f"wrote {pdf_path} and {with_suffix(out, 'dwellfits_model_ranking', '.csv')}")
+
+
+def trace_report(dirs, out):
+    fits, dists = read_trace(dirs)
+    fits = fits.sort_values(["folder", "condition", "sample", "joint", "delta_AIC_sim"]).reset_index(drop=True)
+    pdf_path = with_suffix(out, "tracefits", ".pdf")
+    fits.to_csv(with_suffix(out, "tracefits_model_ranking", ".csv"), index=False)
+    with PdfPages(pdf_path) as pdf:
+        for (folder, dataset), group in fits.groupby(["folder", "dataset"], sort=False):
+            title = f"{short_folder(folder)}, {dataset}"
+            for figure in itertools.chain([trace_ranking_page(group, title)], trace_model_pages(group, dists, title)):
+                pdf.savefig(figure)
+                plt.close(figure)
+    print(f"wrote {pdf_path} and {with_suffix(out, 'tracefits_model_ranking', '.csv')}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folders", nargs="+")
-    parser.add_argument("--out", default="dwelltime_report.pdf")
+    parser.add_argument("--out", default="dwelltime_report.pdf",
+                        help="base name: writes <stem>_dwellfits.pdf and/or <stem>_tracefits.pdf (+ ranking CSVs)")
     parser.add_argument("--root", default=os.environ.get("SG_ROOT", "/data/Larsonlab/Nadya/StochasticGene"))
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--dwell", action="store_true", help="dwell-time-fit folders only")
+    kind.add_argument("--trace", action="store_true", help="trace-fit folders only")
     args = parser.parse_args()
-    fits, dists = read(args.folders, args.root)
-    fits = rank(fits)
+    force = "dwell" if args.dwell else "trace" if args.trace else None
+    dwell, trace = classify(args.folders, args.root, force)
     out = Path(args.out)
-    fits.drop(columns="label").to_csv(out.with_name(out.stem + "_model_ranking.csv"), index=False)
-    with PdfPages(out) as pdf:
-        for _, group in fits.groupby("data", sort=False):
-            title = title_of(group)
-            for figure in (ranking_page(group, title), distribution_page(group, dists, title)):
-                pdf.savefig(figure)
-                plt.close(figure)
-    print(f"wrote {out} and {out.with_name(out.stem + '_model_ranking.csv')}")
+    if dwell:
+        dwell_report(dwell, out)
+    if trace:
+        trace_report(trace, out)
 
 
 if __name__ == "__main__":
