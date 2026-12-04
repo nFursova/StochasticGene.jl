@@ -190,6 +190,8 @@ SG_TASK=task2A julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK
 # 5e. ON/OFF dwells of the trace fits: decoded experiment vs decoded simulations (needs 5a and 5b)
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2A          # folder with fig23_sim/ -> trace-fit analysis
 python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/fig23_sim/dwell_report/report.pdf
+# -> report_tracefits.pdf: per model ON / OFF dwells (rows 1-2) and autocorrelation of raw intensity, ON and
+#    reporter count, experiment vs simulations (row 3; needs 25_fcs.R done, step 5c); report_tracefits_acf.csv
 # -> results/$TASK2A/fig23_sim/dwell_report/trace_dwell_fits.csv   (per key: LL_ON/OFF of the experimental dwells under
 #       the pooled simulated pmf, AIC_sim, delta/rank within condition x sample, p_KS / p_LL ON/OFF (Monte-Carlo),
 #       band coverage, KS vs sim truth, trace-fit AIC from fig23_fit_table.csv)

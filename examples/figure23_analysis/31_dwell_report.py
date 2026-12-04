@@ -28,10 +28,18 @@ Trace fits (report_tracefits.pdf). Per folder and dataset (condition x sample, j
   1. ranking page: models ranked by AIC_sim (simulation-based: -2 sum_k n_k log p_k + 2 n_params, p_k the pooled
      pmf of the decoded simulations), with LL per event, p_KS and p_LL (Monte-Carlo goodness of fit; small = the
      experiment is unlike the model's own simulations), band coverage ON / OFF and the trace fit's own delta AIC
-  2. model pages, two models per page in order of delta AIC_sim: 2 rows (ON, OFF) x 3 columns (PDF, CDF, survival):
-     decoded experiment (points), decoded simulations (mean over simulations = line, 2.5-97.5% band over
-     simulations = shading), simulated truth before decoding (pooled, thin dashed); title: key, dAIC_sim, LL/event,
-     p_KS and coverage ON/OFF, trace-fit dAIC
+  2. model pages, two models per page in order of delta AIC_sim: 3 rows x 3 columns per model:
+     rows 1-2 (ON, OFF) x (PDF, CDF, survival): decoded experiment (points, grey = 95% cell bootstrap), decoded
+       simulations (mean over simulations = line, 2.5-97.5% band over simulations = shading), simulated truth before
+       decoding (pooled, thin dashed);
+     row 3, autocorrelation G(tau) (25_fcs.R, fcs_<key>.csv.gz; positive lags, log time axis) of the raw intensity,
+       ON (binary, reporter > 0) and the reporter count: experiment (points, grey = +/- 1.96 bootstrap SE) vs
+       simulations (mean, 2.5-97.5% band; raw = simulated intensities on the raw scale, ON / reporter = decoded
+       simulations; dashed = simulated truth before decoding). ACF coverage = fraction of lags where the
+       experimental G lies inside the simulation band. The row is empty when 25_fcs.R has not run for the key.
+     title: key, dAIC_sim, LL/event, p_KS and coverage ON/OFF, ACF coverage, trace-fit dAIC
+  Also written: report_tracefits_acf.csv (the plotted autocorrelation summaries); the ranking CSV gets
+  acf_coverage_signal / _binary / _reporter.
 PDF and survival on a log y axis (zeros and values below 1e-5 of the largest left out); CDF linear.
 The metric definitions are in the header of 31_dwell_report.jl.
 """
@@ -116,7 +124,9 @@ def read_dwell(paths):
 def read_trace(dirs):
     fits, dists = [], []
     for d in dirs:
-        fits.append(pd.read_csv(d / "trace_dwell_fits.csv"))
+        f = pd.read_csv(d / "trace_dwell_fits.csv")
+        f["_simdir"] = str(d.parent)          # <folder>/fig23_sim: per-key folders with fcs_<key>.csv.gz
+        fits.append(f)
         dists.append(pd.read_csv(d / "trace_dwell_distributions.csv"))
     return pd.concat(fits, ignore_index=True), pd.concat(dists, ignore_index=True)
 
@@ -244,11 +254,11 @@ def short_folder(folder):
     return parts[-1] if parts else str(folder)
 
 
-def model_pages(blocks, draw, suptitle):
-    """blocks: list of (block title, payload); two per page. draw(axes 2x3, payload) fills one block. Yields one
-    figure per page (saved and closed by the caller before the next is drawn)."""
+def model_pages(blocks, draw, suptitle, nrows=2):
+    """blocks: list of (block title, payload); two per page. draw(axes nrows x 3, payload) fills one block. Yields
+    one figure per page (saved and closed by the caller before the next is drawn)."""
     for start in range(0, len(blocks), 2):
-        fig = plt.figure(figsize=(11, 13.5))
+        fig = plt.figure(figsize=(11, 13.5 if nrows == 2 else 19.5))
         head, *subs = fig.subfigures(3, 1, height_ratios=[0.035, 1, 1], hspace=0.02)
         head.text(0.01, 0.5, suptitle, fontsize=9, ha="left", va="center", color="#444444")
         for j, sub in enumerate(subs):
@@ -256,14 +266,15 @@ def model_pages(blocks, draw, suptitle):
                 sub.set_facecolor("none")
                 continue
             title, payload = blocks[start + j]
-            axes = sub.subplots(2, 3)
+            axes = sub.subplots(nrows, 3)
             draw(axes, payload)
             sub.suptitle(title, fontsize=9, x=0.01, ha="left", family="monospace")
             handles, labels = axes[0, 0].get_legend_handles_labels()
             # legend below the block, so it never collides with the (long) block title
             sub.legend(handles, labels, loc="lower center", fontsize=7.5, frameon=False, ncol=4,
                        bbox_to_anchor=(0.5, 0.0))
-            sub.subplots_adjust(left=0.08, right=0.98, top=0.88, bottom=0.13, hspace=0.42, wspace=0.28)
+            sub.subplots_adjust(left=0.08, right=0.98, top=0.88 if nrows == 2 else 0.875,
+                                bottom=0.13 if nrows == 2 else 0.09, hspace=0.42 if nrows == 2 else 0.5, wspace=0.28)
         yield fig
 
 
@@ -335,8 +346,87 @@ def dwell_model_pages(group, dists, title):
                        f"fitted model at posterior-median rates (line), ordered by delta AIC")
 
 
+ACF_OBS = [("signal", "raw intensity"), ("binary", "ON (reporter > 0)"), ("reporter", "reporter count")]
+
+
+def load_acf(simdir, key):
+    """Autocorrelation summaries of one key from 25_fcs.R (fcs_<key>.csv.gz), positive lags only: per observable
+    and lag the experimental G and bootstrap SE, and over the simulations (raw = sim_truth intensities; ON and
+    reporter = sim_decoded) the mean and 2.5/97.5% quantiles, plus the sim_truth mean for ON / reporter.
+    None when the file is missing."""
+    f = Path(simdir) / key / f"fcs_{key}.csv.gz"
+    if not f.exists():
+        return None
+    a = pd.read_csv(f, usecols=["sim", "source", "observable", "statistic", "x", "value"])
+    a = a[a["x"] > 0]
+    out = []
+    for obs, _ in ACF_OBS:
+        e = a[(a["source"] == "experimental") & (a["observable"] == obs)]
+        res = pd.DataFrame({"exp_G": e[e["statistic"] == "G"].groupby("x")["value"].mean(),
+                            "exp_G_se": e[e["statistic"] == "G_se"].groupby("x")["value"].mean()})
+        simsrc = "sim_truth" if obs == "signal" else "sim_decoded"
+        sm = a[(a["source"] == simsrc) & (a["observable"] == obs) & (a["statistic"] == "G")]
+        if not sm.empty:
+            g = sm.groupby("x")["value"]
+            res = res.join(pd.DataFrame({"sim_mean": g.mean(), "sim_q025": g.quantile(0.025),
+                                         "sim_q975": g.quantile(0.975)}), how="outer")
+        if obs != "signal":
+            tr = a[(a["source"] == "sim_truth") & (a["observable"] == obs) & (a["statistic"] == "G")]
+            if not tr.empty:
+                res = res.join(tr.groupby("x")["value"].mean().rename("truth_mean"), how="outer")
+        res = res.reset_index().rename(columns={"x": "lag_min"})
+        res.insert(0, "sim_source", simsrc)
+        res.insert(0, "observable", obs)
+        out.append(res)
+    acf = pd.concat(out, ignore_index=True)
+    for c in ("exp_G", "exp_G_se", "sim_mean", "sim_q025", "sim_q975", "truth_mean"):
+        if c not in acf.columns:
+            acf[c] = np.nan
+    return acf
+
+
+def acf_coverage(acf, obs):
+    """Fraction of lags where the experimental G lies inside the 2.5-97.5% simulation band."""
+    if acf is None:
+        return np.nan
+    x = acf[(acf["observable"] == obs)].dropna(subset=["exp_G", "sim_q025", "sim_q975"])
+    if x.empty:
+        return np.nan
+    return float(((x["exp_G"] >= x["sim_q025"]) & (x["exp_G"] <= x["sim_q975"])).mean())
+
+
+def draw_acf_row(axes, acf):
+    for c, (obs, name) in enumerate(ACF_OBS):
+        ax = axes[c]
+        x = None if acf is None else acf[acf["observable"] == obs].sort_values("lag_min")
+        if x is None or x.empty or x["exp_G"].isna().all():
+            ax.text(0.5, 0.5, "no autocorrelation\n(run 25_fcs.R)", ha="center", va="center", fontsize=8,
+                    color="#777777", transform=ax.transAxes)
+            ax.set_xticks([]); ax.set_yticks([])
+            ax.set_title(f"autocorrelation, {name}", fontsize=8)
+            continue
+        t = x["lag_min"].to_numpy(float)
+        if x["sim_q025"].notna().any():
+            ax.fill_between(t, x["sim_q025"], x["sim_q975"], color=SIM, alpha=0.22, lw=0, zorder=1)
+            ax.plot(t, x["sim_mean"], color=SIM, lw=1.6, zorder=3)
+        if obs != "signal" and x["truth_mean"].notna().any():
+            ax.plot(t, x["truth_mean"], color=TRUTH, lw=0.8, ls="--", zorder=2)
+        if x["exp_G_se"].notna().any():
+            ax.fill_between(t, x["exp_G"] - 1.96 * x["exp_G_se"], x["exp_G"] + 1.96 * x["exp_G_se"], color=DATA,
+                            alpha=0.18, lw=0, zorder=0)
+        ax.plot(t, x["exp_G"], "o", ms=2.8, color=DATA, zorder=5)
+        ax.axhline(0, color="#999999", lw=0.5, zorder=0)
+        ax.set_xscale("log")
+        ax.set_title(f"autocorrelation, {name}", fontsize=8)
+        ax.set_xlabel("lag (min)", fontsize=7)
+        ax.set_ylabel("G(tau)", fontsize=7)
+        ax.tick_params(labelsize=7)
+
+
 def draw_trace_block(axes, payload):
-    d = payload
+    d, acf = payload
+    if axes.shape[0] > 2:
+        draw_acf_row(axes[2], acf)
     for r, dttype in enumerate(["ON", "OFF"]):
         dd = d[d["dttype"] == dttype].sort_values("time")
         for c, kind in enumerate(KINDS):
@@ -373,10 +463,11 @@ def fmt(v, spec):
     return "NA" if pd.isna(v) else format(v, spec)
 
 
-def trace_model_pages(group, dists, title):
+def trace_model_pages(group, dists, title, acfs):
     blocks = []
     for _, fit in group.iterrows():
         d = dists[(dists["folder"] == fit["folder"]) & (dists["key"] == fit["key"])]
+        acf = acfs.get((fit["_simdir"], fit["key"]))
         conv = not_converged(fit, "trace_").replace("NOT CONVERGED", "trace fit NOT CONVERGED")
         t = (f'{fit["key"]}   [{short_folder(fit["folder"])}]   {fit["nsim"]:.0f} sims, n_params {fmt(fit["n_params"], ".0f")}\n'
              f'dAIC_sim {fmt(fit["delta_AIC_sim"], ".1f")}   LL/event {fmt(fit["LL_per_event"], ".3f")}   '
@@ -384,11 +475,13 @@ def trace_model_pages(group, dists, title):
              f'p_LL ON/OFF {fmt(fit["p_LL_ON"], ".2f")}/{fmt(fit["p_LL_OFF"], ".2f")}\n'
              f'coverage ON/OFF {fmt(fit["coverage_ON"], ".2f")}/{fmt(fit["coverage_OFF"], ".2f")}   '
              f'KS ON/OFF {fmt(fit["KS_ON"], ".3f")}/{fmt(fit["KS_OFF"], ".3f")}   '
-             f'trace-fit dAIC {fmt(fit["trace_delta_AIC"], ".1f")}{conv}')
-        blocks.append((t, d))
+             f'trace-fit dAIC {fmt(fit["trace_delta_AIC"], ".1f")}{conv}\n'
+             f'ACF coverage raw/ON/reporter {fmt(fit.get("acf_coverage_signal"), ".2f")}/'
+             f'{fmt(fit.get("acf_coverage_binary"), ".2f")}/{fmt(fit.get("acf_coverage_reporter"), ".2f")}')
+        blocks.append((t, (d, acf)))
     yield from model_pages(blocks, draw_trace_block,
                        f"TRACE FITS. {title}: decoded experiment (points; grey: 95% cell bootstrap) vs decoded "
-                       f"sims (blue: mean, 95% band); by delta AIC_sim")
+                       f"sims (blue: mean, 95% band); row 3: autocorrelation; by delta AIC_sim", nrows=3)
 
 
 def trace_ranking_page(group, title):
@@ -437,11 +530,26 @@ def trace_report(dirs, out):
     fits, dists = read_trace(dirs)
     fits = fits.sort_values(["folder", "condition", "sample", "joint", "delta_AIC_sim"]).reset_index(drop=True)
     pdf_path = with_suffix(out, "tracefits", ".pdf")
-    fits.to_csv(with_suffix(out, "tracefits_model_ranking", ".csv"), index=False)
+    acfs, acf_rows = {}, []
+    for i, fit in fits.iterrows():
+        acf = load_acf(fit["_simdir"], fit["key"])
+        acfs[(fit["_simdir"], fit["key"])] = acf
+        for obs, _ in ACF_OBS:
+            fits.loc[i, f"acf_coverage_{obs}"] = acf_coverage(acf, obs)
+        if acf is not None:
+            acf_rows.append(acf.assign(folder=fit["folder"], key=fit["key"]))
+    missing = int(sum(a is None for a in acfs.values()))
+    if missing:
+        print(f"{missing} of {len(acfs)} keys have no fcs_<key>.csv.gz (run 25_fcs.R): autocorrelation row left empty")
+    if acf_rows:
+        cols = ["folder", "key", "observable", "sim_source", "lag_min", "exp_G", "exp_G_se", "sim_mean", "sim_q025",
+                "sim_q975", "truth_mean"]
+        pd.concat(acf_rows, ignore_index=True)[cols].to_csv(with_suffix(out, "tracefits_acf", ".csv"), index=False)
+    fits.drop(columns=["_simdir"]).to_csv(with_suffix(out, "tracefits_model_ranking", ".csv"), index=False)
     with PdfPages(pdf_path) as pdf:
         for (folder, dataset), group in fits.groupby(["folder", "dataset"], sort=False):
             title = f"{short_folder(folder)}, {dataset}"
-            for figure in itertools.chain([trace_ranking_page(group, title)], trace_model_pages(group, dists, title)):
+            for figure in itertools.chain([trace_ranking_page(group, title)], trace_model_pages(group, dists, title, acfs)):
                 pdf.savefig(figure)
                 plt.close(figure)
     print(f"wrote {pdf_path} and {with_suffix(out, 'tracefits_model_ranking', '.csv')}")
