@@ -332,7 +332,7 @@ def dwell_model_pages(group, dists, title):
         blocks.append((t, d))
     yield from model_pages(blocks, draw_dwell_block,
                        f"DWELL-TIME FITS. {title}: experimental histogram (points, grey = 95% dwell bootstrap) vs "
-                       f"fitted model (line), ordered by delta AIC")
+                       f"fitted model at posterior-median rates (line), ordered by delta AIC")
 
 
 def draw_trace_block(axes, payload):

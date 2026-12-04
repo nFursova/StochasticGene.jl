@@ -15,7 +15,7 @@ manual decisions are yours: the Task 2B reference, and the final independent gen
 | `25_fcs.R` | FCS with your `fcs_multitau_xcor_final.R`, as `0_experimental.R` | `<folder>/fig23_sim/<key>/fcs_<key>.csv.gz` |
 | `26_collect_long_table.jl` | one long table + summary per task | `<folder>/fig23_sim/fig23_long_<task>.csv.gz`, `fig23_summary_<task>.csv` |
 | `30_stage_dwell_expanded.jl` | parallel: ON/OFF dwell-time fits, same models, trace priors | `results/fig23-dwell-model-<cond>-<tag>/` |
-| `31_dwell_report.jl`, `.py` (+ `fig23_trace_dwell.jl`) | dwell-time fits: fits vs observed ON/OFF histograms, AIC / WAIC, KS, Rhat, ML rates in trace-fit order (`rates.csv`); trace fits (folders with `fig23_sim/`): decoded experimental vs decoded simulated ON/OFF dwells, AIC_sim, Monte-Carlo p_KS / p_LL, band coverage. Separate PDFs `<out>_dwellfits.pdf`, `<out>_tracefits.pdf` | `<folder>/dwelltime_report/`; `<folder>/fig23_sim/dwell_report/` |
+| `31_dwell_report.jl`, `.py` (+ `fig23_trace_dwell.jl`) | dwell-time fits: fits vs observed ON/OFF histograms, AIC / WAIC, KS, Rhat, posterior-median rates in trace-fit order (`rates.csv`; curves and KS also at the median rates, AIC at the ML rates); trace fits (folders with `fig23_sim/`): decoded experimental vs decoded simulated ON/OFF dwells, AIC_sim, Monte-Carlo p_KS / p_LL, band coverage. Separate PDFs `<out>_dwellfits.pdf`, `<out>_tracefits.pdf` | `<folder>/dwelltime_report/`; `<folder>/fig23_sim/dwell_report/` |
 
 ## Models
 
@@ -64,7 +64,7 @@ Columns: `task, condition, sample, model, key, sim, cell, source, observable, st
 - **Hidden-unit dwell fits:** these keep the existing dwell layout (hidden unit = unit 1), so their rate
   order differs from the trace fits (promoter = unit 1). Coupled dwell fits need
   `stochasticgene_coupled_dwell_patch.jl`; 30 adds it to their fit scripts.
-  `31_dwell_report.jl` writes `dwelltime_report/rates.csv` with every ML rate of the dwell fits in trace-fit
+  `31_dwell_report.jl` writes `dwelltime_report/rates.csv` with every posterior-median rate (`SG_RATETYPE`) of the dwell fits in trace-fit
   order and with trace-fit labels (e.g. dwell `Rate1_12`, the hidden k_f, is trace `Rate2_12`; dwell
   `Initiate2` is trace `Initiate1`); the trace noise parameters are listed with empty values.
 - **Dwell times of the trace fits:** `31_dwell_report.jl <task folder>` compares the dwells of the decoded

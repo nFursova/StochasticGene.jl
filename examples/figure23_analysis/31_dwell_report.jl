@@ -3,7 +3,7 @@ Report of the ON/OFF dwell times of the Figure 2/3 fits, in two SEPARATE analyse
 
   A. dwell-time fits (30_stage_dwell_expanded.jl, also older dwell folders): the experimental ON/OFF dwell-time
      histograms against the fitted models, the models ranked within each set of histograms (AIC, WAIC, KS, Rhat),
-     and the ML rates mapped onto the trace-fit rate order and labels.
+     and the posterior-median rates (SG_RATETYPE) mapped onto the trace-fit rate order and labels.
   B. trace fits (Task 1 / 2A / 2B, after 24_simulate_decode.jl): the ON/OFF dwells of the Viterbi-decoded
      experimental traces against the dwells of the decoded simulations of each fitted model (like with like: same
      decoder, same trace lengths and censoring), a simulation-based log likelihood / AIC_sim and Monte-Carlo
@@ -20,9 +20,11 @@ are separate. Plots of both: 31_dwell_report.py.
 ---------------------------------------------------------------------------------------------------------------
 A. Dwell-time fits
 ---------------------------------------------------------------------------------------------------------------
-Every fit with info_<key>.jld2 and rates_<key>.txt is rebuilt from its saved run spec with its
-maximum-likelihood rates (rates file row 1, "ml"), exactly as fit(; key) builds it, and evaluated with
-StochasticGene's own dwell-time likelihood. Hidden-unit (coupled) fits are rebuilt with
+Every fit with info_<key>.jld2 and rates_<key>.txt is rebuilt from its saved run spec, exactly as fit(; key)
+builds it, and evaluated with StochasticGene's own dwell-time likelihood, twice:
+  - with the rates of row SG_RATETYPE [median] of rates_<key>.txt (ml, mean, median, last): the predicted
+    distributions (distributions.csv, the plots), KS, loglik_ratetype and rates.csv / rates_ratetype;
+  - with the maximum-likelihood rates (row "ml"): loglik and AIC (AIC is defined at the maximum likelihood). Hidden-unit (coupled) fits are rebuilt with
 stochasticgene_coupled_dwell_patch.jl loaded (it does nothing on a StochasticGene that already has the fix).
 Written into <RESULTFOLDER>/dwelltime_report/:
 
@@ -42,15 +44,18 @@ Written into <RESULTFOLDER>/dwelltime_report/:
     max_rhat, min_ess, max_geweke, converged, convergence_failed, acceptance (accepted / total proposals), from
     measures_<key>.txt
     loglik_measures (largest log-likelihood recorded by the sampler; equals loglik up to rounding)
-    data (the histogram files), rates_ml (all ML rates, ';'-separated, tied rates included)
+    data (the histogram files), rates_ml (all ML rates, ';'-separated, tied rates included),
+    ratetype (SG_RATETYPE, default median), loglik_ratetype (loglik at those rates),
+    rates_ratetype (those rates, ';'-separated; used for the curves, KS and rates.csv)
   distributions.csv  one row per fit, dwell type and bin:
     folder, key, dttype, time, data_pdf, model_pdf, data_cdf, model_cdf, data_survival, model_survival,
     data_q025_<s>, data_q975_<s> for <s> = pdf, cdf, survival: 95% band of the data, bootstrap over individual
     dwells (the histograms have no cell identity; SG_EXP_BOOT replicates [1000], SG_EXP_BOOT_SEED [1234])
     (pdf = probability of the bin; cdf = fraction in this bin or earlier; survival = fraction in this bin or
     later, i.e. 1 - cdf + pdf)
-  rates.csv  every ML rate of every dwell fit, in TRACE-FIT order with TRACE-FIT labels (long form):
-    key, model, dwell_label, dwell_index, trace_label, trace_index, value_ml
+  rates.csv  every rate (row SG_RATETYPE, default median) of every dwell fit, in TRACE-FIT order with TRACE-FIT
+    labels (long form):
+    key, model, dwell_label, dwell_index, trace_label, trace_index, value_<ratetype> (value_median by default)
     dwell_label / dwell_index: column label and position in the dwell fit's rates_<key>.txt (StochasticGene's
       rlabels, as written in the file header; checked against it).
     trace_label / trace_index: the label and position of the same rate in ONE block of the trace-fit rate vector
@@ -65,7 +70,7 @@ Written into <RESULTFOLDER>/dwelltime_report/:
       e.g. 3301hR12: dwell Rate1_12 (hidden k_f, dwell_index 1) -> trace Rate2_12 (trace_index 14);
                      dwell Initiate2 (9) -> trace Initiate1 (5); dwell Coupling_1 (14) -> trace Coupling_1 (18).
     The trace noise parameters (noiseparam_1..4 / noiseparam1_1..4) have no dwell counterpart: their rows are
-    written with dwell_label, dwell_index and value_ml EMPTY, so trace_index runs 1..n_block without gaps.
+    written with dwell_label, dwell_index and value_<ratetype> EMPTY, so trace_index runs 1..n_block without gaps.
     SG_CHECK_TRACE_FOLDER=<trace results folder>: also compare the trace labels with the header of
     rates_<sample>-tr-<model>-<condition>.txt there (first block, hyper_ prefix removed) and print the result.
 
@@ -185,15 +190,19 @@ function dwell_types(spec)
     [String(match(r"_([A-Za-z]+)\.[A-Za-z]+$", basename(string(path)))[1]) for path in spec[:datapath]]
 end
 
-"""Data and model of one fit, rebuilt from its run spec with the maximum-likelihood rates (rates file row "ml"),
-as fit(; key) builds them."""
-function data_and_model(resultdir, key, spec)
+const REPORT_RATETYPE = String(strip(envstr("SG_RATETYPE", "median")))
+REPORT_RATETYPE in ("ml", "mean", "median", "last") || error("SG_RATETYPE must be ml|mean|median|last, got $(repr(REPORT_RATETYPE))")
+
+"""Data and model of one fit, rebuilt from its run spec with the rates of row `row` ("ml", "mean", "median",
+"last") of rates_<key>.txt, as fit(; key) builds them."""
+function data_and_model(resultdir, key, spec, row="ml")
     s = merge(StochasticGene.fit_default_spec(), spec)
-    rinit = StochasticGene.readrates(joinpath(resultdir, "rates_$key.txt"), StochasticGene.get_row("ml"))
+    rinit = StochasticGene.readrates(joinpath(resultdir, "rates_$key.txt"), StochasticGene.get_row(row))
+    all(isfinite, rinit) || error("rates_$key.txt row $row contains NaN/Inf")
     data, model, _ = StochasticGene.make_structures(rinit, s[:datatype], s[:datapath], s[:gene], s[:cell], s[:datacond],
         resultdir, key, s[:fittedparam], s[:fixedeffects], s[:transitions], s[:G], s[:R], s[:S], s[:insertstep],
         s[:coupling], s[:grid], ROOT, s[:maxtime], s[:elongationtime], s[:priormean], s[:priorcv], s[:nalleles],
-        s[:onstates], s[:decayrate], s[:splicetype], s[:probfn], s[:noisepriors], s[:hierarchical], "ml", s[:propcv],
+        s[:onstates], s[:decayrate], s[:splicetype], s[:probfn], s[:noisepriors], s[:hierarchical], row, s[:propcv],
         1, 0, s[:temp], s[:temprna], s[:method], s[:zeromedian], s[:datacol], s[:ejectnumber], s[:yieldfactor],
         s[:trace_specs], s[:dwell_specs]; legacy_dttype=dwell_types(spec))
     return data, model, rinit
@@ -289,13 +298,13 @@ function rate_mapping(spec)
     return trace, dl
 end
 
-"""rates.csv lines of one dwell fit (key, model, dwell_label, dwell_index, trace_label, trace_index, value_ml),
+"""rates.csv lines of one dwell fit (key, model, dwell_label, dwell_index, trace_label, trace_index, value_<ratetype>),
 after checking the generated dwell labels against the header of rates_<key>.txt."""
 function rate_lines(resultdir, key, modelname, spec, rml)
     header = String.(strip.(split(readline(joinpath(resultdir, "rates_$key.txt")), ',')))
     trace, dl = rate_mapping(spec)
     dl == header || error("generated dwell labels $(join(dl, ' ')) differ from the rates file header $(join(header, ' '))")
-    length(rml) == length(dl) || error("$(length(rml)) ML rates for $(length(dl)) labels")
+    length(rml) == length(dl) || error("$(length(rml)) rates for $(length(dl)) labels")
     check_trace_header(key, modelname, first.(trace))
     return [join((csv(key), csv(modelname), j == 0 ? "" : dl[j], j == 0 ? "" : string(j), l, string(i),
                   j == 0 ? "" : csv(Float64(rml[j]))), ',') for (i, (l, j)) in enumerate(trace)]
@@ -331,7 +340,7 @@ end
 const HEADER = "folder,analysis,key,source,sample,condition,model,config,topology,hidden_targets,G,R,S,insertstep," *
                "parameters,loglik,AIC,WAIC,WAIC_SE,delta_AIC,delta_WAIC,rank_AIC,rank_WAIC,n_models," *
                "events_ON,events_OFF,KS_ON,KS_OFF,max_rhat,min_ess,max_geweke,converged,convergence_failed,acceptance," *
-               "loglik_measures,data,rates_ml"
+               "loglik_measures,data,rates_ml,ratetype,loglik_ratetype,rates_ratetype"
 
 "Analysis A: evaluate the dwell-time fits of FOLDERS and write <folder>/dwelltime_report/{fits,distributions,rates}.csv."
 function dwell_fit_report(FOLDERS)
@@ -348,14 +357,19 @@ function dwell_fit_report(FOLDERS)
                 println("skip $key: not a dwell-time fit (datatype $(get(spec, :datatype, "?")))")
                 continue
             end
-            local data, model, rml, param, ll, predicted
+            local data, model, rml, param, ll, predicted, rrt, llrt
             try
-                data, model, rml = data_and_model(F.dir, key, spec)
+                # ML rates: loglik and AIC
+                data, model, rml = data_and_model(F.dir, key, spec, "ml")
                 # review fix: evaluation moved inside the try, so one fit that cannot be evaluated is skipped
                 # instead of aborting the report of every folder
                 param = StochasticGene.get_param(model)
                 ll = StochasticGene.loglikelihood(param, data, model)[1]
-                predicted = StochasticGene.predictedfn(param, data, model)
+                # SG_RATETYPE rates (median by default): predicted distributions, KS, rates.csv
+                data_rt, model_rt, rrt = data_and_model(F.dir, key, spec, REPORT_RATETYPE)
+                param_rt = StochasticGene.get_param(model_rt)
+                llrt = StochasticGene.loglikelihood(param_rt, data_rt, model_rt)[1]
+                predicted = StochasticGene.predictedfn(param_rt, data_rt, model_rt)
                 length(predicted) == sum(length, data.DwellTimes) ||
                     error("$key: $(length(predicted)) predicted bins for $(sum(length, data.DwellTimes)) data bins")
             catch err
@@ -383,7 +397,7 @@ function dwell_fit_report(FOLDERS)
             end
             sample, modelname, condition = parse_key(key, spec)
             try
-                append!(ratel[F.dir], rate_lines(F.dir, key, modelname, spec, rml))
+                append!(ratel[F.dir], rate_lines(F.dir, key, modelname, spec, rrt))
             catch err
                 println("$key: rates.csv rows not written: ", sprint(showerror, err))
             end
@@ -397,7 +411,8 @@ function dwell_fit_report(FOLDERS)
                          KS_ON=get(ks, "ON", NaN), KS_OFF=get(ks, "OFF", NaN), max_rhat=meas.max_rhat, min_ess=meas.min_ess,
                          max_geweke=meas.max_geweke, conv=convergence_check(meas.max_rhat, meas.min_ess, meas.max_geweke),
                          acceptance=meas.acceptance, loglik_measures=meas.loglik,
-                         data=join(string.(spec[:datapath]), ';'), rates_ml=join(csv.(Float64.(rml)), ';')))
+                         data=join(string.(spec[:datapath]), ';'), rates_ml=join(csv.(Float64.(rml)), ';'),
+                         loglik_rt=llrt, rates_rt=join(csv.(Float64.(rrt)), ';')))
             QUIET || println(rpad(key, 36), " k=", lpad(k, 2), "  loglik ", lpad(round(ll; digits=2), 12),
                              "  AIC ", lpad(round(2k - 2ll; digits=2), 12), "  WAIC ", lpad(round(meas.waic; digits=2), 12),
                              "  KS ON/OFF ", round(get(ks, "ON", NaN); digits=4), "/", round(get(ks, "OFF", NaN); digits=4))
@@ -435,7 +450,8 @@ function dwell_fit_report(FOLDERS)
                                   csv(r.insertstep), csv(r.parameters), csv(r.loglik), csv(r.AIC), csv(r.WAIC), csv(r.WAIC_SE),
                                   csv(dA), csv(dW), rA == 0 ? "NA" : string(rA), rW == 0 ? "NA" : string(rW), string(nset[i]),
                                   csv(r.events_ON), csv(r.events_OFF), csv(r.KS_ON), csv(r.KS_OFF), csv(r.max_rhat),
-                                  csv(r.min_ess), csv(r.max_geweke), string(r.conv[1]), csv(r.conv[2]), csv(r.acceptance), csv(r.loglik_measures), csv(r.data), csv(r.rates_ml)), ','))
+                                  csv(r.min_ess), csv(r.max_geweke), string(r.conv[1]), csv(r.conv[2]), csv(r.acceptance), csv(r.loglik_measures), csv(r.data), csv(r.rates_ml),
+                                  REPORT_RATETYPE, csv(r.loglik_rt), csv(r.rates_rt)), ','))
             end
         end
         open(joinpath(out, "distributions.csv"), "w") do io
@@ -444,7 +460,7 @@ function dwell_fit_report(FOLDERS)
             foreach(l -> println(io, l), dists[F.dir])
         end
         open(joinpath(out, "rates.csv"), "w") do io
-            println(io, "key,model,dwell_label,dwell_index,trace_label,trace_index,value_ml")
+            println(io, "key,model,dwell_label,dwell_index,trace_label,trace_index,value_$(REPORT_RATETYPE)")
             foreach(l -> println(io, l), ratel[F.dir])
         end
         println("wrote ", joinpath(out, "fits.csv"), " (", length(idx), " fits), distributions.csv and rates.csv")
