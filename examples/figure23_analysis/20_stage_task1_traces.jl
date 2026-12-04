@@ -22,14 +22,6 @@
 # shared-parameter path of script 14 (all kinetic rates :top, noise means per trace, noise SDs per
 # sample). Only models WITHOUT a hidden unit: there is no shared-parameter path for coupled models.
 #
-# Rshift ties and trace blocks. In the classic hierarchical path every trace block takes the population
-# value only for the FITTED shared parameters; a tied rate (Rshift_2.. tied to Rshift_1) is set by
-# fixedeffects in the population block only and keeps its starting value in every trace block, so the
-# likelihood would use the prior mean (1/SG_RSHIFT_MINUTES) for Rshift_2.. of each trace. With
-# SG_TIE_TRACE_BLOCKS=true (default) the tie group also lists Rshift_2.. of every trace block, so all
-# Rshift rates of every trace equal the fitted Rshift_1. SG_TIE_TRACE_BLOCKS=false stages the tie
-# exactly as script 12 (population block only).
-#
 # Models: fig23_common.jl model_list(): 9 reporter configurations (R S insertstep)
 #   301 401 501 302 403 504 303 404 505  x  2-state (none, gior) + 3-state (none, cyc, kp, hR12, hR23,
 #   hIni, hR12R23, hR12R23Ini) = 90 models per sample per condition. No splicing.
@@ -56,7 +48,6 @@
 #   SG_MODELS, SG_CONFIGS, SG_TOPOLOGIES (joint default: none,cyc,kp)
 #   SG_MAXTIME=43200 SG_SAMPLESTEPS=10^12 SG_SAMPLE_STRIDE=1000 SG_NCHAINS=16 SG_WRITESAMPLES=true
 #   SG_PROPCV_RATE=0.05 SG_PROPCV_NOISE=0.001 (joint: SG_PROPCV_TOP=SG_PROPCV_RATE)
-#   SG_TIE_TRACE_BLOCKS=true
 #   priors (fig23_common.jl, do not change for this analysis): SG_PRIOR_G=0.01 SG_PRIORCV_G=1.0
 #   SG_PRIOR_INITIATE=0.2 SG_PRIORCV_INITIATE=0.25 SG_RSHIFT_MINUTES=2.5 SG_PRIORCV_R=0.25
 #   SG_EJECT_RATE=1.0 SG_PRIORCV_EJECT=0.25 SG_GIOR_GAMMA=0.1 SG_GIOR_GAMMA_CV=10
@@ -88,7 +79,6 @@ const PROPCV_RATE = envfloat("SG_PROPCV_RATE", 0.05)
 const PROPCV_NOISE = envfloat("SG_PROPCV_NOISE", 0.001)
 const PROPCV_TOP = envfloat("SG_PROPCV_TOP", PROPCV_RATE)
 const WRITESAMPLES = envbool("SG_WRITESAMPLES", true)
-const TIE_TRACE_BLOCKS = envbool("SG_TIE_TRACE_BLOCKS", true)
 const NHYPER = 2
 
 # ------------------------------------------------------------------------------------------
@@ -124,17 +114,6 @@ const TRACE_SPECS = [(unit=1, interval=INTERVAL, start=1.0, t_end=-1.0, zeromedi
 # separate fits (script 12 path)
 # ------------------------------------------------------------------------------------------
 """
-Tie groups of the whole classic hierarchical vector. The block-level ties of fitted_and_ties(m); with
-SG_TIE_TRACE_BLOCKS each group also lists its tied members (all but the first) in every trace block.
-"""
-function hierarchical_ties(m, ntr)
-    _, ties, _ = fitted_and_ties(m)
-    TIE_TRACE_BLOCKS || return ties
-    L = layout(m)
-    return Tuple([vcat(g, [(NHYPER + t - 1) * L.nall + j for t in 1:ntr for j in g[2:end]]) for g in ties])
-end
-
-"""
 Per-parameter proposal CVs for hidden-unit (coupled) runs, exactly as script 12's proposal_vector:
 fitted block-1 parameters, then the hyper copies of the per-trace parameters, then one copy per trace.
 """
@@ -162,7 +141,7 @@ function run_row_separate(m, sample, cond)
         probfn=prob_Gaussian,
         G=m.G, R=m.R, S=m.S, insertstep=m.insertstep, transitions=m.transitions,
         fittedparam=fitted,
-        fixedeffects=hierarchical_ties(m, ntr),
+        fixedeffects=fitted_and_ties(m)[2],
         hierarchical=(NHYPER, individual, tuple()),
         priormean=pm, priorcv=pcv,
         noisepriors=NOISE_PRIORS[(sample, cond)],
@@ -289,8 +268,6 @@ println("noise             : means (offsets ", NOISE_INDIVIDUAL, ") per trace, S
 println("priors            : G $PRIOR_G (CV $PRIORCV_G), Initiate $PRIOR_INITIATE (CV $PRIORCV_INITIATE), ",
         "Rshift 1/$RSHIFT_MINUTES min (CV $PRIORCV_R, $(TIE_RSHIFT ? "all tied" : "each free")), Eject $EJECT_RATE (CV $PRIORCV_EJECT), ",
         "hidden k_f/k_b $PRIOR_G (CV $PRIORCV_G), gamma $GIOR_GAMMA (CV $GIOR_GAMMA_CV)")
-JOINT || println("Rshift ties       : ", TIE_TRACE_BLOCKS ? "population block AND every trace block (SG_TIE_TRACE_BLOCKS=true)" :
-                                                        "population block only (as script 12)")
 println("run length        : maxtime $MAXTIME s, samplesteps $SAMPLESTEPS (not limiting), stride $STRIDE, nchains $NCHAINS")
 println("models            : ", length(MODELS), " per ", JOINT ? "condition" : "sample and condition")
 for m in MODELS

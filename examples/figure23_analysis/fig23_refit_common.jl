@@ -12,11 +12,14 @@
 #   * a parameter that was fitted PER TRACE in the source fit (noise offsets 1, 3) is copied block by
 #     block, i.e. per trace by trace position;
 #   * every other frozen parameter (Rshift, Eject, noise offsets 2, 4) takes the population value
-#     (hyper block 1) in the population block AND in every trace block. That is the value the source
-#     fit's likelihood used for each trace: StochasticGene copies fitted shared parameters into the trace
-#     blocks only inside the likelihood, so the trace-block columns of these parameters in a rates file
-#     still hold their starting values. Copying them column by column (what script 13 does for noise
-#     offsets 2, 4) would freeze the starting values, not the fit.
+#     (hyper block 1) in the population block AND in every trace block. With method=(Tsit5(), true) the
+#     likelihood takes the kinetic rates from the population block and the noise parameters of each trace
+#     from that trace's block; StochasticGene copies FITTED shared parameters into the trace blocks only
+#     inside the likelihood, so in a rates file the trace-block columns of the shared noise SDs (and of
+#     Rshift/Eject) still hold their starting values. Once these parameters are no longer fitted the
+#     trace-block values are what the likelihood uses for the noise SDs, so they must be set to the fitted
+#     population value. (Script 13 copies every block column as it is, which freezes the noise SDs of the
+#     traces at their Task-1 starting values.)
 #   * hyper block 2 (population spread) is copied block by block; it is not used for frozen parameters.
 # Rate-file labels differ between single-unit and hidden-unit (coupled) fits ("Rshift_1" vs "Rshift1_1",
 # "noiseparam_3" vs "noiseparam1_3"); canonical_label() maps unit-1 labels of coupled files to the
@@ -24,7 +27,7 @@
 
 using Statistics
 
-const RATETYPE = strip(envstr("SG_RATETYPE", "median"))
+const RATETYPE = String(strip(envstr("SG_RATETYPE", "median")))   # fit() needs a String here (joint path)
 RATETYPE in ("ml", "mean", "median", "last") || error("SG_RATETYPE must be ml|mean|median|last, got $(repr(RATETYPE))")
 const ONLY = csvlist("SG_ONLY", "")
 const COND_FILTER = csvlist("SG_CONDITIONS", "gene,enhancer")

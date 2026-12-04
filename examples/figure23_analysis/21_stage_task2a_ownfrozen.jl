@@ -33,9 +33,9 @@
 include(joinpath(@__DIR__, "fig23_common.jl"))
 include(joinpath(@__DIR__, "fig23_refit_common.jl"))
 
-const FROM = strip(envstr("SG_FROM", ""))
+const FROM = String(strip(envstr("SG_FROM", "")))
 isempty(FROM) && error("SG_FROM (Task-1 results folder) must be set")
-const INTO = strip(envstr("SG_INTO", haskey(ENV, "SG_TAG") ? "fig23-task2A-$(ENV["SG_TAG"])" : FROM * "-task2A"))
+const INTO = String(strip(envstr("SG_INTO", haskey(ENV, "SG_TAG") ? "fig23-task2A-$(ENV["SG_TAG"])" : FROM * "-task2A")))
 FROM == INTO && error("SG_FROM and SG_INTO must differ")
 const MAXTIME = envfloat("SG_MAXTIME", 86400.0)
 const NCHAINS = envint("SG_NCHAINS", 16)
@@ -75,7 +75,7 @@ for run in runs
                     frozen_all=joint_frozen_base(m))
         st = nothing
         lab = rf.hdr[fr.cols]
-        p["frozen_labels"] = join(unique(replace.(lab, r"_[^_]*$" => "")), ";")
+        p["frozen_labels"] = join(unique([match(r"^(noiseparam_\d+|Rshift_\d+|Eject)", l).match for l in lab]), ";")
         p["Rshift"] = fmtpairs([l => v for (l, v) in zip(lab, fr.vals) if startswith(l, "Rshift_")])
         p["Eject"] = fmtpairs([l => v for (l, v) in zip(lab, fr.vals) if startswith(l, "Eject")])
         p["noise_sd"] = fmtpairs([l => v for (l, v) in zip(lab, fr.vals) if startswith(l, "noiseparam_2_") || startswith(l, "noiseparam_4_")])

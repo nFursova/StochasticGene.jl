@@ -75,6 +75,7 @@
 #   SG_ROOT                project root                                [/data/Larsonlab/Nadya/StochasticGene]
 #   SG_PROJECT             julia project for swarm lines               [/data/$USER/sg201]
 #   SG_ONLY                comma list of key substrings to process     [all]
+#   SG_KEYS                comma list of exact keys (used by swarm)    [all]
 #   SG_NSIM                simulations per key                         [100]
 #   SG_RATETYPE            rate row: ml, mean, median, last            [median]
 #   SG_TASK                task label in the table                     [result folder name]
@@ -87,6 +88,7 @@
 #   SG_OVERWRITE           redo keys that already have meta_<key>.toml [false]
 #   SG_EXACT_A             one-frame matrix as exp(interval*Q), as 05  [true]
 #   SG_DATAPATH_OVERRIDE   read the traces from here instead           [""]
+#   SG_QUIET_LOAD          silence make_structures' printing           [true]
 #   SG_STAGE_SWARM         same as --swarm                             [false]
 #   swarm: SG_SWARM_THREADS [8], SG_SWARM_MEM (GB) [16], SG_SWARM_TIME [04:00:00],
 #          SG_FCS_R (path to fcs_multitau_xcor_final.R: also run 25_fcs.R in each line) [""],
@@ -118,6 +120,7 @@ NSIM >= 1 || error("SG_NSIM must be >= 1")
 const RATETYPE = envstr("SG_RATETYPE", "median")
 RATETYPE in ("ml", "mean", "median", "last") || error("SG_RATETYPE must be ml, mean, median or last")
 const ONLY = csvlist("SG_ONLY", "")
+const EXACT_KEYS = csvlist("SG_KEYS", "")
 const SEED = envint("SG_SEED", 20261204)
 const INCLUDE_CENSORED = envbool("SG_DWELL_INCLUDE_CENSORED", false)
 const PLANNED = Dict("3Prime" => envint("SG_PLANNED_3PRIME", 137), "5Prime" => envint("SG_PLANNED_5PRIME", 145))
@@ -401,7 +404,12 @@ function build_structures(spec, r, datapath)
     g(k, d=nothing) = get(spec, k, d)
     kw = (; legacy_traceinfo=g(:traceinfo), legacy_dttype=g(:dttype),
           shared_parameters=g(:shared_parameters), recursive_hierarchy=g(:recursive_hierarchy))
-    data, model, _ = SG.make_structures(r, g(:datatype), datapath, g(:gene), g(:cell), g(:datacond),
+    quiet = envbool("SG_QUIET_LOAD", true)
+    data, model, _ = quiet ? redirect_stdout(() -> _make(spec, r, datapath, g, kw), devnull) : _make(spec, r, datapath, g, kw)
+    return data, model
+end
+function _make(spec, r, datapath, g, kw)
+    return SG.make_structures(r, g(:datatype), datapath, g(:gene), g(:cell), g(:datacond),
         FOLDER, String(g(:key, "")), g(:fittedparam), g(:fixedeffects, tuple()), g(:transitions),
         g(:G), g(:R), g(:S), g(:insertstep), g(:coupling, tuple()), g(:grid), ROOT,
         g(:maxtime, 60), g(:elongationtime, 6.0), g(:priormean, Float64[]), g(:priorcv, 10.0),
@@ -409,7 +417,6 @@ function build_structures(spec, r, datapath)
         g(:probfn, prob_Gaussian), g(:noisepriors, []), g(:hierarchical, tuple()), RATETYPE,
         g(:propcv, 0.01), 1, 0, 1.0, 1.0, g(:method, Tsit5()), g(:zeromedian, true), g(:datacol, 3),
         g(:ejectnumber, 1), Float64(g(:yieldfactor, 1.0)), g(:trace_specs, []), g(:dwell_specs, []); kw...)
-    return data, model
 end
 
 """
@@ -600,6 +607,10 @@ function run_unit(u)
     outkey = u.outkey
     dir = joinpath(OUTDIR, outkey); mkpath(dir)
     meta_path = joinpath(dir, "meta_$outkey.toml")
+    # a rerun invalidates the earlier outputs of this key (incl. the FCS file of 25_fcs.R)
+    for f in readdir(dir)
+        any(p -> startswith(f, p * outkey * "."), ("meta_", "fcs_", "rows_", "traces_", "cells_")) && rm(joinpath(dir, f))
+    end
     dt = u.interval
     loaded = u.traces
     n = length(loaded)
@@ -709,9 +720,9 @@ function run_unit(u)
                     write(rio, rr)
                     io === nothing || write(io, tt)
                 end
-                print("\r    simulations: $(last(block)) / $NSIM   ($(round(time() - t0, digits=1)) s)")
+                println("    simulations: $(last(block)) / $NSIM   ($(round(time() - t0, digits=1)) s)")
+                flush(stdout)
             end
-            println()
         end
         WRITE_TRACES ? open_out(trfun, traces_path) : trfun(nothing)
     end
@@ -791,74 +802,124 @@ spec_field(x, name::Symbol, default=nothing) = x === nothing ? default :
     (try hasproperty(x, name) ? getproperty(x, name) : default catch; default end)
 
 function joint_datasets(spec)
+    raw = nothing
     for k in (:shared_parameters, :recursive_hierarchy)
         s = get(spec, k, nothing)
         (s === nothing || s === false) && continue
         raw = spec_field(s, :datasets, spec_field(s, :dataset_specs, nothing))
-        raw === nothing && continue
-        return [(name=string(spec_field(ds, :name, "")), datapath=string(spec_field(ds, :datapath, "")),
-                 datacond=string(spec_field(ds, :datacond, ""))) for ds in raw]
+        raw === nothing || break
     end
-    return NamedTuple[]
+    raw === nothing && (raw = get(spec, :data_conditions, nothing))
+    raw === nothing && return NamedTuple[]
+    out = NamedTuple[]
+    for ds in raw
+        name = string(spec_field(ds, :name, ""))
+        isempty(name) && continue
+        cond = string(spec_field(ds, :datacond, ""))
+        md = spec_field(ds, :metadata, nothing)
+        smp = spec_field(md, :sample, nothing)
+        label = smp !== nothing ? string(smp) : (endswith(name, "_" * cond) ? name[1:end-length(cond)-1] : name)
+        push!(out, (name=name, label=label, datapath=string(spec_field(ds, :datapath, "")), datacond=cond,
+                    trace_specs=spec_field(ds, :trace_specs, nothing)))
+    end
+    out
 end
 
+"""Rate files of a shared fit as (group, file): :shared_rate_outputs / :shared_rate_manifest, else
+rates_<key>-*.txt, else rates_<key>.txt (the 05_postprocess.jl rule)."""
+function joint_rate_files(spec, dir, key)
+    out = NamedTuple[]
+    for k in (:shared_rate_outputs, :shared_rate_manifest)
+        entries = get(spec, k, nothing)
+        entries === nothing && continue
+        for e in entries
+            f = spec_field(e, :file, spec_field(e, :ratefile, nothing))
+            f === nothing && continue
+            path = joinpath(dir, basename(String(f)))
+            isfile(path) || continue
+            any(o -> o.file == path, out) || push!(out, (group=string(spec_field(e, :group, "")), file=path))
+        end
+        isempty(out) || return out
+    end
+    for f in sort(readdir(dir))
+        (startswith(f, "rates_$key-") && endswith(f, ".txt")) &&
+            push!(out, (group=replace(f, "rates_$key-" => "", ".txt" => ""), file=joinpath(dir, f)))
+    end
+    isempty(out) && isfile(joinpath(dir, "rates_$key.txt")) && push!(out, (group="top", file=joinpath(dir, "rates_$key.txt")))
+    out
+end
+
+"""
+Joint (shared-parameter) key: for every (rate file, dataset) pair whose header carries that
+dataset's per-trace noise columns (noiseparam_<p>_<dataset>_trace<i>), the kinetic block (the
+dataset's own group, else top, else unsuffixed, exactly num_rates wide) plus those noise columns,
+as 05_postprocess.jl projects them. Each dataset is loaded exactly as the shared fit loaded it
+(its own datapath, datacond and trace_specs, zeromedian over that dataset only).
+"""
 function prepare_joint(key, dir, spec, ratefile, pk)
-    spec[:G] isa Int || error("joint key with a coupled model: not supported")
+    spec[:G] isa Int || error("joint key with a coupled model: not supported (no shared path for coupled models)")
     datasets = joint_datasets(spec)
     isempty(datasets) && error("joint key, but the run spec lists no datasets")
-    raw = SG.DelimitedFiles.readdlm(ratefile, ',', Any)
-    raw[1, 1] isa Number && error("joint rate file has no header; cannot split per dataset")
-    header = String.(strip.(string.(raw[1, :])))
-    row = Float64.(raw[1 + SG.get_row(RATETYPE), :])
+    rfs = joint_rate_files(spec, dir, key)
+    isempty(rfs) && error("joint key: no rate file found")
     nr = num_rates(spec[:transitions], spec[:R], spec[:S], spec[:insertstep])
-    rate_idx = findall(h -> !startswith(h, "noiseparam_"), header)
-    kin = nothing
-    for s in ("top", "")
-        idx = isempty(s) ? rate_idx : filter(i -> endswith(header[i], "_" * s), rate_idx)
-        length(idx) == nr && (kin = idx; break)
-    end
-    kin === nothing && error("joint rate file: no $nr-column kinetic block among $(length(rate_idx)) rate columns")
-    kinetic = row[kin]
     units = []
-    for ds in datasets
-        label = ds.name
-        sample = endswith(label, "_" * ds.datacond) ? label[1:end-length(ds.datacond)-1] : label
+    for rf in rfs, ds in datasets
+        raw = SG.DelimitedFiles.readdlm(rf.file, ',', Any)
+        raw[1, 1] isa Number && error("$(basename(rf.file)) has no header; cannot split per dataset")
+        header = String.(strip.(string.(raw[1, :])))
+        row = Float64.(raw[1 + SG.get_row(RATETYPE), :])
         token = nothing
-        for cand in unique([ds.name, sample])
+        for cand in unique([ds.name, ds.label, ds.label * "_" * ds.datacond])
             any(h -> startswith(h, "noiseparam_") && occursin("_" * cand * "_trace", h), header) && (token = "_" * cand * "_trace"; break)
         end
-        token === nothing && (println("    $key: no noise columns for dataset $(ds.name); skipped"); continue)
+        token === nothing && continue                     # this rate file does not hold this dataset
         cols = [findall(h -> startswith(h, "noiseparam_$(p)_") && occursin(token, h), header) for p in 1:4]
-        length(unique(length.(cols))) == 1 || error("$key/$sample: unequal noise column counts $(length.(cols))")
+        length(unique(length.(cols))) == 1 && !isempty(cols[1]) ||
+            error("$(basename(rf.file)) / $(ds.name): unequal per-trace noise column counts $(length.(cols))")
         ntr = length(cols[1])
-        dp = resolve_datapath(ds.datapath)
-        dp === nothing && error("$key/$sample: data folder not found: $(ds.datapath)")
-        # load this dataset's traces exactly as a separate fit of it would, with the projected compact rates
+        rate_idx = findall(h -> !startswith(h, "noiseparam_"), header)
+        kin = nothing
+        for sfx in (ds.label, ds.name, "top", "")
+            idx = isempty(sfx) ? rate_idx : filter(i -> endswith(header[i], "_" * sfx), rate_idx)
+            length(idx) == nr && (kin = idx; break)
+        end
+        kin === nothing && error("$(basename(rf.file)): no $nr-column kinetic block for $(ds.label)")
+        kinetic = row[kin]
+        noiseblocks = [[row[cols[p][i]] for p in 1:4] for i in 1:ntr]
+        dp = resolve_datapath(isempty(DATAPATH_OVERRIDE) ? ds.datapath : DATAPATH_OVERRIDE)
+        dp === nothing && error("$(ds.name): data folder not found: $(ds.datapath)")
         sub = copy(spec)
         for k in (:shared_parameters, :recursive_hierarchy)
             sub[k] = nothing
         end
         sub[:datapath] = ds.datapath; sub[:datacond] = ds.datacond; sub[:datatype] = "trace"
+        ds.trace_specs === nothing || isempty(ds.trace_specs) || (sub[:trace_specs] = ds.trace_specs)
         sub[:hierarchical] = tuple(); sub[:fittedparam] = collect(1:nr); sub[:fixedeffects] = tuple()
-        noiseblocks = [[row[cols[p][i]] for p in 1:4] for i in 1:ntr]
         data, model = build_structures(sub, vcat(kinetic, noiseblocks[1]), dp)
         loaded = [obs_vector(t) for t in data.trace[1]]
-        length(loaded) == ntr || error("$key/$sample: $ntr noise blocks in the rate file, $(length(loaded)) traces load")
-        st = model_setup(model, ntr, Float64(data.interval))
-        st = merge(st, (noise=noiseblocks,))
+        length(loaded) == ntr || error("$(ds.name): $ntr noise blocks in $(basename(rf.file)), but $(length(loaded)) traces load")
+        st = merge(model_setup(model, ntr, Float64(data.interval)), (noise=noiseblocks,))
         rawinfo = raw_traces(sub, dp, loaded)
         sm = rawinfo isa AbstractString ? nothing : rawinfo
-        push!(units, (outkey="$key-$sample", key=String(key), sample=sample, condition=ds.datacond,
+        outkey = length(rfs) > 1 && rf.group != ds.label ? "$key-$(rf.group)-$(ds.label)" : "$key-$(ds.label)"
+        push!(units, (outkey=outkey, key=String(key), sample=ds.label, condition=ds.datacond,
                       model=pk === nothing ? key : pk.model, spec=sub, traces=loaded,
                       interval=Float64(data.interval), setup=st, files=sm === nothing ? nothing : sm.files,
                       signal_map=sm, signal_note=sm === nothing ? rawinfo : "", rates_used=kinetic))
     end
+    isempty(units) && error("joint key: no (rate file, dataset) pair carries per-trace noise columns; rate files: " *
+                            join(basename.(getfield.(rfs, :file)), ", ") * "; datasets: " * join(getfield.(datasets, :name), ", "))
     units
 end
 
 # ------------------------------------------------------------------------------------------
 # main
 # ------------------------------------------------------------------------------------------
+"True when the outputs of a key (or of every dataset of a joint key) are complete (meta file written last)."
+key_done(key) = isfile(joinpath(OUTDIR, key, "meta_$key.toml")) ||
+    (isdir(OUTDIR) && any(d -> startswith(d, key * "-") && isfile(joinpath(OUTDIR, d, "meta_$d.toml")), readdir(OUTDIR)))
+
 function list_keys()
     out = Tuple{String,String}[]
     for (root, dirs, files) in walkdir(FOLDER)
@@ -867,6 +928,7 @@ function list_keys()
             (startswith(f, "info_") && endswith(f, ".jld2")) || continue
             key = String(f[6:end-5])
             isempty(ONLY) || any(o -> occursin(o, key), ONLY) || continue
+            isempty(EXACT_KEYS) || key in EXACT_KEYS || continue
             push!(out, (key, root))
         end
     end
@@ -880,16 +942,21 @@ function write_swarm(keylist)
     wall = envstr("SG_SWARM_TIME", "04:00:00")
     fcs_r = envstr("SG_FCS_R", "")
     boot = envint("SG_FCS_BOOT", 200); epsilon = envstr("SG_FCS_EPS", "1e-7")
-    passenv = sort([k for k in keys(ENV) if startswith(k, "SG_") && !(k in ("SG_ONLY", "SG_STAGE_SWARM"))])
+    passenv = sort([k for k in keys(ENV) if startswith(k, "SG_") &&
+                    !(k in ("SG_ONLY", "SG_KEYS", "SG_STAGE_SWARM", "SG_OUTDIR", "SG_TASK"))])
     q(s) = "'" * replace(s, "'" => "'\\''") * "'"
     envs = join(["$k=$(q(ENV[k]))" for k in passenv], " ")
     script = abspath(@__FILE__)
     rscript = joinpath(@__DIR__, "25_fcs.R")
     lines = String[]
     done = 0
+    already = 0
     for (key, root) in keylist
         isfile(joinpath(root, "rates_$key.txt")) || continue
-        cmd = "cd $(q(ROOT)) && JULIA_PKG_PRECOMPILE_AUTO=0 $envs SG_OUTDIR=$(q(OUTDIR)) SG_TASK=$(q(TASK)) SG_ONLY=$(q(key)) " *
+        if !OVERWRITE && key_done(key)
+            already += 1; continue
+        end
+        cmd = "cd $(q(ROOT)) && JULIA_PKG_PRECOMPILE_AUTO=0 $envs SG_OUTDIR=$(q(OUTDIR)) SG_TASK=$(q(TASK)) SG_KEYS=$(q(key)) " *
               "julia --project=$(q(PROJECT)) -t $threads $(q(script)) $(q(FOLDER))"
         if !isempty(fcs_r)
             cmd *= " && for d in $(q(OUTDIR))/$(key) $(q(OUTDIR))/$(key)-*; do [ -d \"\$d\" ] || continue; Rscript $(q(rscript)) $(q(abspath(fcs_r))) \"\$d\" $boot $epsilon $INTERVAL || exit 1; done"
@@ -897,7 +964,8 @@ function write_swarm(keylist)
         push!(lines, cmd)
         done += 1
     end
-    isempty(lines) && error("no finished keys (with rates_<key>.txt) to put in the swarm file")
+    already > 0 && println("already simulated (skipped; SG_OVERWRITE=true to redo): $already keys")
+    isempty(lines) && error("no finished keys (with rates_<key>.txt) left to put in the swarm file")
     path = joinpath(sdir, "fig23_sim_$TASK.swarm")
     write(path, join(lines, "\n") * "\n")
     println("swarm file : $path ($done keys)")
@@ -905,43 +973,48 @@ function write_swarm(keylist)
     isempty(fcs_r) && println("FCS        : set SG_FCS_R=<path to fcs_multitau_xcor_final.R> to run 25_fcs.R in each line, or run it afterwards")
 end
 
-println("StochasticGene : ", pkgversion(SG), "   threads: ", Threads.nthreads())
-println("result folder  : ", FOLDER)
-println("task           : ", TASK, "   output: ", OUTDIR)
-println("rate row       : ", RATETYPE, "   simulations: ", NSIM, "   seed: ", SEED,
-        "   censored dwells in distributions: ", INCLUDE_CENSORED)
-const KEYS = list_keys()
-isempty(KEYS) && error("no info_<key>.jld2 in $FOLDER" * (isempty(ONLY) ? "" : " matching SG_ONLY=$(join(ONLY, ','))"))
-mkpath(OUTDIR)
-if SWARM
-    write_swarm(KEYS)
-    exit(0)
-end
-Threads.nthreads() > 1 && LA.BLAS.set_num_threads(1)
+# main (guarded so that the functions above can be included by tests)
+function main()
+    println("StochasticGene : ", pkgversion(SG), "   threads: ", Threads.nthreads())
+    println("result folder  : ", FOLDER)
+    println("task           : ", TASK, "   output: ", OUTDIR)
+    println("rate row       : ", RATETYPE, "   simulations: ", NSIM, "   seed: ", SEED,
+            "   censored dwells in distributions: ", INCLUDE_CENSORED)
+    KEYS = list_keys()
+    isempty(KEYS) && error("no info_<key>.jld2 in $FOLDER" * (isempty(ONLY) ? "" : " matching SG_ONLY=$(join(ONLY, ','))"))
+    mkpath(OUTDIR)
+    if SWARM
+        write_swarm(KEYS)
+        return 0
+    end
+    Threads.nthreads() > 1 && LA.BLAS.set_num_threads(1)
 
-failures = String[]; skipped = String[]
-for (key, root) in KEYS
-    println("\n[$key]")
-    if !isfile(joinpath(root, "rates_$key.txt"))
-        println("    skipped: no rates_$key.txt (fit not finished)"); push!(skipped, "$key (no rates file)"); continue
-    end
-    if !OVERWRITE && (isfile(joinpath(OUTDIR, key, "meta_$key.toml")) ||
-                      any(d -> startswith(d, key * "-") && isfile(joinpath(OUTDIR, d, "meta_$d.toml")), readdir(OUTDIR)))
-        println("    skipped: already done (SG_OVERWRITE=true to redo)"); push!(skipped, "$key (done)"); continue
-    end
-    try
-        units = prepare_key(key, root)
-        for u in units
-            u.outkey == key || println("  dataset $(u.sample) -> $(u.outkey)")
-            println("    model: ", u.setup.coupled ? "coupled (hidden unit)" : "single unit", ", ", length(u.setup.per_state),
-                    " states, ", length(u.traces), " traces; signal: ", u.signal_map === nothing ? "UNAVAILABLE ($(u.signal_note))" : "ok")
-            run_unit(u)
+    failures = String[]; skipped = String[]
+    for (key, root) in KEYS
+        println("\n[$key]")
+        if !isfile(joinpath(root, "rates_$key.txt"))
+            println("    skipped: no rates_$key.txt (fit not finished)"); push!(skipped, "$key (no rates file)"); continue
         end
-    catch e
-        println("    FAILED: ", first(sprint(showerror, e), 600))
-        push!(failures, key)
+        if !OVERWRITE && key_done(key)
+            println("    skipped: already done (SG_OVERWRITE=true to redo)"); push!(skipped, "$key (done)"); continue
+        end
+        try
+            units = prepare_key(key, root)
+            for u in units
+                u.outkey == key || println("  dataset $(u.sample) -> $(u.outkey)")
+                println("    model: ", u.setup.coupled ? "coupled (hidden unit)" : "single unit", ", ", length(u.setup.per_state),
+                        " states, ", length(u.traces), " traces; signal: ", u.signal_map === nothing ? "UNAVAILABLE ($(u.signal_note))" : "ok")
+                run_unit(u)
+            end
+        catch e
+            println("    FAILED: ", first(sprint(showerror, e), 600))
+            push!(failures, key)
+        end
     end
+    isempty(skipped) || (println("\nskipped:"); foreach(s -> println("  - ", s), skipped))
+    isempty(failures) || (println("\nFAILED: ", join(failures, ", ")); return 1)
+    println("\nnext: Rscript 25_fcs.R <fcs_multitau_xcor_final.R> $OUTDIR <bootstrap reps> <epsilon> $INTERVAL ; julia 26_collect_long_table.jl $(POSARGS[1])")
+    return 0
 end
-isempty(skipped) || (println("\nskipped:"); foreach(s -> println("  - ", s), skipped))
-isempty(failures) || (println("\nFAILED: ", join(failures, ", ")); exit(1))
-println("\nnext: Rscript 25_fcs.R <fcs_multitau_xcor_final.R> $OUTDIR <bootstrap reps> <epsilon> $INTERVAL ; julia 26_collect_long_table.jl $(POSARGS[1])")
+
+abspath(PROGRAM_FILE) == abspath(@__FILE__) && exit(main())

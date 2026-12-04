@@ -41,17 +41,17 @@
 include(joinpath(@__DIR__, "fig23_common.jl"))
 include(joinpath(@__DIR__, "fig23_refit_common.jl"))
 
-const FROM = strip(envstr("SG_FROM", ""))
+const FROM = String(strip(envstr("SG_FROM", "")))
 isempty(FROM) && error("SG_FROM (folder with the candidate Task-1 fits) must be set")
-const REF_FOLDER = strip(envstr("SG_REF_FOLDER", FROM))
-const REF_MODEL = strip(envstr("SG_REF_MODEL", ""))
-const REF_KEYS = Dict(k => strip(v) for (k, v) in ENV if startswith(k, "SG_REF_KEY_") && !isempty(strip(v)))
+const REF_FOLDER = String(strip(envstr("SG_REF_FOLDER", FROM)))
+const REF_MODEL = String(strip(envstr("SG_REF_MODEL", "")))
+const REF_KEYS = Dict(k => String(strip(v)) for (k, v) in ENV if startswith(k, "SG_REF_KEY_") && !isempty(strip(v)))
 isempty(REF_MODEL) && isempty(REF_KEYS) && error("""
     no reference given. Task 2B needs a reference chosen by you:
       SG_REF_MODEL=<model, e.g. 3401none>   or   SG_REF_KEY_<CONDITION>_<SAMPLE>=<key> (e.g. SG_REF_KEY_GENE_3PRIME)""")
 isempty(REF_MODEL) || model_spec(REF_MODEL)   # validates the name
-const INTO = strip(envstr("SG_INTO", haskey(ENV, "SG_TAG") ? "fig23-task2B-$(ENV["SG_TAG"])" :
-                                     FROM * "-task2B-ref" * (isempty(REF_MODEL) ? "keys" : REF_MODEL)))
+const INTO = String(strip(envstr("SG_INTO", haskey(ENV, "SG_TAG") ? "fig23-task2B-$(ENV["SG_TAG"])" :
+                                     FROM * "-task2B-ref" * (isempty(REF_MODEL) ? "keys" : REF_MODEL))))
 INTO in (FROM, REF_FOLDER) && error("SG_INTO must differ from SG_FROM and SG_REF_FOLDER")
 const MAXTIME = envfloat("SG_MAXTIME", 86400.0)
 const NCHAINS = envint("SG_NCHAINS", 16)
@@ -128,7 +128,7 @@ for run in runs
                     frozen_all=joint_frozen_base(m))
         st = nothing
         lab = rf.hdr[fr.cols]
-        p["frozen_labels"] = join(unique(replace.(lab, r"_[^_]*$" => "")), ";")
+        p["frozen_labels"] = join(unique([match(r"^(noiseparam_\d+|Rshift_\d+|Eject)", l).match for l in lab]), ";")
         p["Rshift"] = fmtpairs([l => v for (l, v) in zip(lab, fr.vals) if startswith(l, "Rshift_")])
         p["Eject"] = fmtpairs([l => v for (l, v) in zip(lab, fr.vals) if startswith(l, "Eject")])
         p["noise_sd"] = fmtpairs([l => v for (l, v) in zip(lab, fr.vals) if startswith(l, "noiseparam_2_") || startswith(l, "noiseparam_4_")])
