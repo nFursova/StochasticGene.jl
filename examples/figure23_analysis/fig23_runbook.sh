@@ -93,9 +93,11 @@ cd $SG_ROOT
 # PARALLEL. ON/OFF dwell-time fits of the same models (start together with STEP 1; independent)
 # =================================================================================================
 # Trace priors (fig23_common.jl), Rshift tied, both ON and OFF, 90 models x 3Prime/5Prime per condition.
-SG_SOURCES=model SG_DATACONDS=gene,enhancer julia --project=$SG_PROJECT $FIG23/30_stage_dwell_expanded.jl
-cd $SG_ROOT/swarm-$DWELL_GENE && swarm -f fit.swarm -g 32 -t 18 --time 14:00:00 --module julialang --logdir logs
-cd $SG_ROOT/swarm-$DWELL_ENH  && swarm -f fit.swarm -g 32 -t 18 --time 14:00:00 --module julialang --logdir logs
+# SG_MAXTIME = sampling time per fit in seconds (86400 = 24 h; default 43200 = 12 h). The printed swarm lines
+# get --time = maxtime + 2 h.
+SG_MAXTIME=86400 SG_SOURCES=model SG_DATACONDS=gene,enhancer julia --project=$SG_PROJECT $FIG23/30_stage_dwell_expanded.jl
+cd $SG_ROOT/swarm-$DWELL_GENE && swarm -f fit.swarm -g 32 -t 18 --time 26:00:00 --module julialang --logdir logs
+cd $SG_ROOT/swarm-$DWELL_ENH  && swarm -f fit.swarm -g 32 -t 18 --time 26:00:00 --module julialang --logdir logs
 cd $SG_ROOT
 # (the folders are fig23-dwell-model-<cond>-$SG_TAG; check the printed names match $DWELL_GENE / $DWELL_ENH)
 
