@@ -19,12 +19,19 @@
 # deltas or ranks. Keys with a spec but no rates/measures file are listed as unfinished (status column
 # and printed).
 #
-# Environment (defaults): SG_ROOT, SG_RHAT_MAX=1.1, SG_RATETYPE=median (row of the rates file)
+# Environment (defaults): SG_ROOT, SG_RHAT_MAX=1.1, SG_RATETYPE=median (row of the rates file),
+#   SG_RANK_BY=AIC (AIC or WAIC: order of the table and printout; see the note at RANK_BY)
 
 include(joinpath(@__DIR__, "fig23_common.jl"))
 include(joinpath(@__DIR__, "fig23_refit_common.jl"))
 
 const RHAT_MAX = envfloat("SG_RHAT_MAX", 1.1)
+# Criterion used to ORDER the table and the printout (both deltas/ranks are always written).
+# AIC by default: WAIC of these hierarchical trace fits treats each whole trace as one point and pools
+# every stored draw (burn-in and between-chain spread included), so pWAIC is unreliable when per-trace
+# noise is fitted (Task 1); in Task 2 (nothing per trace) WAIC and AIC agree closely.
+const RANK_BY = uppercase(envstr("SG_RANK_BY", "AIC"))
+RANK_BY in ("AIC", "WAIC") || error("SG_RANK_BY must be AIC or WAIC")
 isempty(ARGS) && error("usage: julia 23_fit_table.jl RESULTFOLDER [RESULTFOLDER...]")
 
 resolve_folder(a) = isdir(a) ? abspath(a) : joinpath(ROOT, "results", a)
@@ -155,16 +162,16 @@ for arg in ARGS
         end
     end
     sort!(rows; by=r -> (r["condition"], r["joint"], r["sample"], r["status"] != "finished",
-                          get(r, "rank_WAIC", 0) isa Int ? get(r, "rank_WAIC", 0) : typemax(Int), r["key"]))
+                          get(r, "rank_$RANK_BY", 0) isa Int ? get(r, "rank_$RANK_BY", 0) : typemax(Int), r["key"]))
     out = joinpath(dir, "fig23_fit_table.csv")
     write_provenance(out, rows, COLUMNS)
     println("folder $folder (task $task): $(length(fin)) finished, $(length(unfinished)) unfinished -> $out")
     for ds in unique([(r["condition"], r["sample"], r["joint"]) for r in fin])
-        sel = sort([r for r in fin if (r["condition"], r["sample"], r["joint"]) == ds]; by=r -> r["WAIC"])
+        sel = sort([r for r in fin if (r["condition"], r["sample"], r["joint"]) == ds]; by=r -> r[RANK_BY])
         println("  $(ds[1]) $(ds[2])$(ds[3] ? " (joint)" : ""): $(length(sel)) models")
         for r in sel[1:min(end, 10)]
-            println("    ", rpad(r["model"], 14), " WAIC ", round(r["WAIC"]; digits=2), "  dWAIC ", round(r["delta_WAIC"]; digits=2),
-                    "  AIC ", round(r["AIC"]; digits=2), "  rhat ", round(r["max_rhat"]; digits=3), r["converged"] ? "" : "  NOT CONVERGED")
+            println("    ", rpad(r["model"], 14), " AIC ", round(r["AIC"]; digits=2), "  dAIC ", round(r["delta_AIC"]; digits=2),
+                    "  WAIC ", round(r["WAIC"]; digits=2), "  dWAIC ", round(r["delta_WAIC"]; digits=2), "  rhat ", round(r["max_rhat"]; digits=3), r["converged"] ? "" : "  NOT CONVERGED")
         end
     end
     isempty(unfinished) || (println("  unfinished:"); foreach(k -> println("    - ", k), unfinished))

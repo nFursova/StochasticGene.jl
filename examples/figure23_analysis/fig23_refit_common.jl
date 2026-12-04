@@ -262,6 +262,9 @@ function refit_spec!(spec, m, into, initfile; maxtime, nchains, ratetype, propcv
         any(in(frozen_all), g) && error("$(spec[:key]): tie $g mixes frozen and fitted parameters")
     end
     spec[:resultfolder] = into
+    # [review fix] stage under SG_ROOT (where the trace counts were checked and where verify_staged reads), not under
+    # the root stored in the Task-1 spec: otherwise the specs are written to <old root>/results/<SG_INTO>
+    spec[:root] = ROOT
     spec[:maxtime] = maxtime
     spec[:nchains] = nchains
     spec[:ratetype] = ratetype

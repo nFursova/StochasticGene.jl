@@ -42,7 +42,7 @@ export SG_FCS_R=$SG_ROOT/scripts/fcs_multitau_xcor_final.R   # your FCS script (
 # Results folders (under $SG_ROOT/results), one per task
 export TASK1=fig23-task1-$SG_TAG
 export TASK2A=fig23-task2A-$SG_TAG
-export TASK2B=fig23-task2B-$SG_TAG                  # rename per reference if you try more than one
+# TASK2B is set in STEP 4, after you choose the reference (its name carries the reference)
 export DWELL_GENE=fig23-dwell-model-gene-$SG_TAG
 export DWELL_ENH=fig23-dwell-model-enhancer-$SG_TAG
 
@@ -104,8 +104,11 @@ python3 $FIG23/31_dwell_report.py $DWELL_ENH  --out $SG_ROOT/results/$DWELL_ENH/
 # =================================================================================================
 squeue -u $USER | tail -n +2 | wc -l              # wait until the runs are done
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK1
-# -> results/$TASK1/fig23_fit_table.csv  (WAIC / AIC deltas within condition x sample; Rhat, ESS,
+# -> results/$TASK1/fig23_fit_table.csv  (AIC and WAIC deltas/ranks within condition x sample; Rhat, ESS,
 #    acceptance; unfinished keys listed). Review before Task 2.
+#    Ordered by AIC (SG_RANK_BY=WAIC to order by WAIC). In Task 1 WAIC is unreliable: StochasticGene
+#    scores each whole trace as one WAIC point and pools all stored draws, so with per-trace noise fitted
+#    pWAIC blows up. In Task 2A / 2B (nothing per trace) WAIC and AIC agree closely.
 
 # =================================================================================================
 # STEP 3. Task 2A -- refit with each model's OWN frozen noise, Rshift, Eject (24 h)
@@ -123,6 +126,7 @@ cd $SG_ROOT
 # Choose the reference yourself. Either one model name used for every dataset:
 export SG_REF_MODEL=3401none                        # <-- YOUR CHOICE
 export SG_REF_FOLDER=$TASK1                         # folder holding the reference fit (e.g. $TASK1 or $TASK2A)
+export TASK2B=fig23-task2B-ref$SG_REF_MODEL-$SG_TAG  # one folder per reference: never mix two references
 # or explicit keys per dataset (these win over SG_REF_MODEL), e.g.
 #   export SG_REF_KEY_GENE_3PRIME=3Prime-tr-3401none-gene
 #   export SG_REF_KEY_GENE_5PRIME=5Prime-tr-3401none-gene
@@ -167,6 +171,7 @@ SG_TASK=task2A julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK
 # =================================================================================================
 # STEP 6. Task 3 for Task 2B (same as STEP 5, separate outputs)
 # =================================================================================================
+export TASK2B=fig23-task2B-ref3401none-$SG_TAG       # the folder of STEP 4 (new session: set it again)
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2B
 SG_TASK=task2B SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2B --swarm
 cd $SG_ROOT/results/$TASK2B/fig23_sim/swarm && swarm -f fig23_sim_task2B.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs

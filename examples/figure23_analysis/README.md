@@ -1,0 +1,65 @@
+# Figure 2 / Figure 3: independent gene and enhancer models
+
+The commands, in order, are in `fig23_runbook.sh`: copy them block by block into an interactive Biowulf
+session. All input paths and results folders are set at its top and passed to the scripts. The two
+manual decisions are yours: the Task 2B reference, and the final independent gene and enhancer models.
+
+| Script | Step | Output |
+|---|---|---|
+| `fig23_common.jl` | shared: model set, priors (copied from `12_stage_trace_separate_noise.jl`) | |
+| `20_stage_task1_traces.jl` | Task 1: kinetic rates + per-trace noise, Rshift tied | `results/fig23-task1-<tag>/` |
+| `21_stage_task2a_ownfrozen.jl` | Task 2A: each model's own noise, Rshift, Eject frozen; G, Initiate, hidden refit | `results/fig23-task2A-<tag>/`, `fig23_task2A_provenance.csv` |
+| `22_stage_task2b_reffrozen.jl` | Task 2B: your reference's noise, Rshift, Eject frozen; G, Initiate, hidden refit | `results/fig23-task2B-ref<model>-<tag>/`, `fig23_task2B_provenance.csv` |
+| `23_fit_table.jl` | fit / convergence statistics, AIC and WAIC within each dataset | `<folder>/fig23_fit_table.csv` |
+| `24_simulate_decode.jl` | 100 simulations matched to the data, decoding, AUROC, ON/OFF dwells | `<folder>/fig23_sim/<key>/` |
+| `25_fcs.R` | FCS with your `fcs_multitau_xcor_final.R`, as `0_experimental.R` | `<folder>/fig23_sim/<key>/fcs_<key>.csv.gz` |
+| `26_collect_long_table.jl` | one long table + summary per task | `<folder>/fig23_sim/fig23_long_<task>.csv.gz`, `fig23_summary_<task>.csv` |
+| `30_stage_dwell_expanded.jl` | parallel: ON/OFF dwell-time fits, same models, trace priors | `results/fig23-dwell-model-<cond>-<tag>/` |
+| `31_dwell_report.jl`, `.py` | dwell fits vs observed ON/OFF, AIC / WAIC, KS, Rhat | `<folder>/dwelltime_report/` |
+
+## Models
+
+There are 9 reporter configurations (R, S, insertstep): 301 401 501 302 403 504 303 404 505, with no splicing. Each
+configuration has 10 models:
+
+- **2-state:** `none` (linear) and `gior` (existing Giorgetti-style hidden unit on R12).
+- **3-state:** `none`, `cyc`, `kp`, and hidden-unit models `hR12`, `hR23`, `hIni`, `hR12R23`, `hR12R23Ini`.
+
+R12 and R23 are promoter transitions; Ini is Initiate. A hidden unit is a 2-state regime. In its high
+state it multiplies each targeted rate by (1 + gamma), with one gamma per target (`:activate`).
+
+The trace fits and the dwell-time fits have the same model names, the same 90 models per dataset, and the
+same priors.
+
+## Long table (one per task)
+
+Columns: `task, condition, sample, model, key, sim, cell, source, observable, statistic, x, value, censored`.
+
+- `sim`: 0 is the experimental data and the model theory; 1-100 are the simulations.
+- `cell`: the trace index, mapped to trace files in `fig23_cells_<task>.csv`.
+- `source`: `experimental`, `sim_truth`, `sim_decoded` or `model_theory`.
+- Individual dwells: `statistic = dwell`, `observable = on/off`, `x` = the dwell index within the cell,
+  `value` = minutes, and `censored` is true when the dwell touches the first or last frame.
+- ON means reporter count > 0.
+- Distributions: `pdf`, `cdf` and `survival` (uncensored dwells, one-frame bins).
+- Per-cell statistics: `off_cv`, `on_fraction`, `mean_reporters`, `n_dwell`.
+- AUROC: `auroc`.
+- FCS: `G` (with `G_se` for the experimental data) for the `reporter`, `binary` and `signal` observables.
+
+## Notes
+
+- **Ranking:** rank by AIC. In Task 1, StochasticGene's WAIC treats each whole trace as one point
+  and pools all stored draws. With per-trace noise fitted, pWAIC is unreliable. In Task 2A and 2B,
+  where nothing is fitted per trace, WAIC and AIC agree closely.
+- **Noise SDs and script 13:** in classic hierarchical rate files, the trace-block columns of shared
+  parameters (the noise SDs) keep their starting values, because the likelihood reads them from the
+  population block. `13_continue_trace_fixnoise.jl` copies the columns as stored, so its stage B froze
+  the per-trace noise SDs at the prior values. 21 and 22 write the fitted population value into every
+  block. 24 warns if a rate file has the script-13 pattern.
+- **Task 2B with a different R:** when the reference R differs from the candidate's, 22 copies the
+  reference's per-step Rshift and Eject unchanged, without rescaling. This is recorded in the provenance file.
+- **Comparing dwell distributions:** compare simulations with the experiment (same trace lengths, same
+  censoring). The theory curves assume infinitely long traces.
+- **Hidden-unit dwell fits:** these keep the existing dwell layout (hidden unit = unit 1), so their rate
+  order differs from the trace fits (promoter = unit 1). Coupled dwell fits need
+  `stochasticgene_coupled_dwell_patch.jl`; 30 adds it to their fit scripts.
