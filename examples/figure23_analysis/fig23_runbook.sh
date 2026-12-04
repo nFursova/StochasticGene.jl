@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# fig23_runbook.sh -- step-by-step commands for the Figure 2 / Figure 3 analysis on Biowulf.
+#
+# NOT meant to be run as a whole: copy the blocks into your interactive session one at a time,
+# check the printed output, submit the printed swarm lines, and wait for the runs before the next
+# step. Every input path and results folder is set in STEP 0 and passed to the scripts from here.
+# The two manual decisions (the reference for Task 2B; the final independent gene / enhancer models)
+# are yours: nothing below chooses them.
+#
+# Scripts (this folder, examples/figure23_analysis/ of the claude/dreamy-hypatia-2chf8c branch):
+#   fig23_common.jl              shared: model set, priors (copied from 12_stage_trace_separate_noise.jl)
+#   20_stage_task1_traces.jl     Task 1   initial trace fits (kinetics + per-trace noise)
+#   21_stage_task2a_ownfrozen.jl Task 2A  refit, each model frozen at its OWN noise / Rshift / Eject
+#   22_stage_task2b_reffrozen.jl Task 2B  refit, all models frozen at YOUR reference's noise / Rshift / Eject
+#   fig23_refit_common.jl        shared by 21 and 22
+#   23_fit_table.jl              Task 3.1-3.2  fit / convergence statistics, WAIC / AIC within each dataset
+#   24_simulate_decode.jl        Task 3.3-3.6, 3.9  simulate x100, decode, AUROC, ON/OFF dwell times
+#   25_fcs.R                     Task 3.7  FCS with your fcs_multitau_xcor_final.R (as 0_experimental.R)
+#   26_collect_long_table.jl     Task 3.8  one long table + summary (error bars) per task
+#   30_stage_dwell_expanded.jl   parallel task: ON/OFF dwell-time fits of the same models, trace priors
+#   31_dwell_report.jl / .py     dwell-time fits vs observed distributions, AIC / WAIC, KS, Rhat
+#   stochasticgene_coupled_dwell_patch.jl   runtime patch for coupled (hidden-unit) dwell-time fits
+exit 0   # safety: this file is a list of commands, not a script
+
+# =================================================================================================
+# STEP 0. Session, environment, paths  (every new interactive session)
+# =================================================================================================
+sinteractive --cpus-per-task=8 --mem=32g --time=12:00:00
+module load julialang R
+
+export SG_ROOT=/data/Larsonlab/Nadya/StochasticGene
+export SG_PROJECT=/data/$USER/sg201                  # your existing StochasticGene environment
+export FIG23=$SG_ROOT/scripts/figure23_analysis      # where these scripts live on Biowulf
+export SG_TAG=$(date +%F)                           # set ONCE and keep it: it names every folder below
+
+# Inputs (relative to $SG_ROOT, $SG_ROOT/data, or absolute). Adjust to the current data.
+export SG_DATA_3PRIME=traces/3Prime                 # 3Prime trace folder (files contain "gene" / "enhancer")
+export SG_DATA_5PRIME=traces/5Prime                 # 5Prime trace folder
+export SG_DWELL_ROOT=dwelltimes                     # ON/OFF histograms: dwelltimes/model/<sample>_<cond>_<ON|OFF>.csv
+export SG_FCS_R=$SG_ROOT/scripts/fcs_multitau_xcor_final.R   # your FCS script (path on Biowulf)
+
+# Results folders (under $SG_ROOT/results), one per task
+export TASK1=fig23-task1-$SG_TAG
+export TASK2A=fig23-task2A-$SG_TAG
+export TASK2B=fig23-task2B-$SG_TAG                  # rename per reference if you try more than one
+export DWELL_GENE=fig23-dwell-model-gene-$SG_TAG
+export DWELL_ENH=fig23-dwell-model-enhancer-$SG_TAG
+
+cd $SG_ROOT
+
+# 0a. Get the scripts (once). Either copy examples/figure23_analysis from the branch, or:
+git clone --depth 1 --branch claude/dreamy-hypatia-2chf8c https://github.com/nFursova/StochasticGene.jl /data/$USER/sg-fig23-src
+mkdir -p $SG_ROOT/scripts && cp -r /data/$USER/sg-fig23-src/examples/figure23_analysis $SG_ROOT/scripts/
+
+# 0b. Check the environment and precompile once, before many workers start
+julia --project=$SG_PROJECT -e 'using StochasticGene; println("StochasticGene ", pkgversion(StochasticGene))'
+julia --project=$SG_PROJECT -e 'using Pkg; Pkg.precompile()'
+
+# 0c. Check the data: trace counts per sample/condition (planned: 137 3Prime, 145 5Prime, 216 frames)
+julia --project=$SG_PROJECT -e '
+  using StochasticGene
+  for (s, p) in (("3Prime", ENV["SG_DATA_3PRIME"]), ("5Prime", ENV["SG_DATA_5PRIME"])), c in ("gene", "enhancer")
+      d = isdir(p) ? p : joinpath(ENV["SG_ROOT"], isdir(joinpath(ENV["SG_ROOT"], p)) ? p : joinpath("data", p))
+      t = StochasticGene.read_tracefiles(d, c, 1, -1, 3)
+      println(rpad("$s $c", 16), " traces=", length(t), "  frames=", sort(unique(length.(t))))
+  end'
+ls $SG_ROOT/$SG_DWELL_ROOT/model/
+
+# =================================================================================================
+# STEP 1. Task 1 -- initial trace fits (90 models x 3Prime/5Prime x gene/enhancer = 360 runs, 12 h)
+# =================================================================================================
+# Separate 3Prime / 5Prime fits, per-trace noise means, per-sample noise SDs, Rshift tied, script-12 priors.
+# Optional dry run on a few models first:  SG_RESULTFOLDER=$TASK1-test SG_MODELS=3301none,3301hIni,2301gior ...
+SG_RESULTFOLDER=$TASK1 julia --project=$SG_PROJECT $FIG23/20_stage_task1_traces.jl
+# submit the printed lines (one swarm per condition), e.g.
+cd $SG_ROOT/swarm-$TASK1-gene     && swarm -f fit.swarm -g 32 -t 18 --time 15:00:00 --module julialang --logdir logs
+cd $SG_ROOT/swarm-$TASK1-enhancer && swarm -f fit.swarm -g 32 -t 18 --time 15:00:00 --module julialang --logdir logs
+cd $SG_ROOT
+
+# Optional: joint 3Prime+5Prime gene fits (all kinetics shared, as script 14; models without hidden unit)
+SG_RESULTFOLDER=$TASK1 SG_FIT_MODE=joint SG_CONDITIONS=gene julia --project=$SG_PROJECT $FIG23/20_stage_task1_traces.jl
+cd $SG_ROOT/swarm-$TASK1-joint-gene && swarm -f fit.swarm -g 48 -t 18 --time 15:00:00 --module julialang --logdir logs
+cd $SG_ROOT
+
+# =================================================================================================
+# PARALLEL. ON/OFF dwell-time fits of the same models (start together with STEP 1; independent)
+# =================================================================================================
+# Trace priors (fig23_common.jl), Rshift tied, both ON and OFF, 90 models x 3Prime/5Prime per condition.
+SG_SOURCES=model SG_DATACONDS=gene,enhancer julia --project=$SG_PROJECT $FIG23/30_stage_dwell_expanded.jl
+cd $SG_ROOT/swarm-$DWELL_GENE && swarm -f fit.swarm -g 32 -t 18 --time 14:00:00 --module julialang --logdir logs
+cd $SG_ROOT/swarm-$DWELL_ENH  && swarm -f fit.swarm -g 32 -t 18 --time 14:00:00 --module julialang --logdir logs
+cd $SG_ROOT
+# (the folders are fig23-dwell-model-<cond>-$SG_TAG; check the printed names match $DWELL_GENE / $DWELL_ENH)
+
+# after the dwell-time runs: data vs fitted distributions, AIC / WAIC, KS, Rhat
+julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_GENE
+julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_ENH
+python3 $FIG23/31_dwell_report.py $DWELL_GENE --out $SG_ROOT/results/$DWELL_GENE/dwelltime_report/report.pdf
+python3 $FIG23/31_dwell_report.py $DWELL_ENH  --out $SG_ROOT/results/$DWELL_ENH/dwelltime_report/report.pdf
+# -> results/<folder>/dwelltime_report/fits.csv, distributions.csv, report.pdf, model_ranking.csv
+
+# =================================================================================================
+# STEP 2. Check the Task 1 fits
+# =================================================================================================
+squeue -u $USER | tail -n +2 | wc -l              # wait until the runs are done
+julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK1
+# -> results/$TASK1/fig23_fit_table.csv  (WAIC / AIC deltas within condition x sample; Rhat, ESS,
+#    acceptance; unfinished keys listed). Review before Task 2.
+
+# =================================================================================================
+# STEP 3. Task 2A -- refit with each model's OWN frozen noise, Rshift, Eject (24 h)
+# =================================================================================================
+# Frozen from row median of each model's own Task-1 fit; fitted: G transitions, Initiate, hidden k_f/k_b/gamma.
+SG_FROM=$TASK1 SG_INTO=$TASK2A SG_RATETYPE=median julia --project=$SG_PROJECT $FIG23/21_stage_task2a_ownfrozen.jl
+cd $SG_ROOT/swarm-$TASK2A-gene     && swarm -f fit.swarm -g 32 -t 18 --time 27:00:00 --module julialang --logdir logs
+cd $SG_ROOT/swarm-$TASK2A-enhancer && swarm -f fit.swarm -g 32 -t 18 --time 27:00:00 --module julialang --logdir logs
+cd $SG_ROOT
+# provenance: results/$TASK2A/fig23_task2A_provenance.csv
+
+# =================================================================================================
+# STEP 4. Task 2B -- refit with YOUR reference's frozen noise, Rshift, Eject (after reviewing STEP 2)
+# =================================================================================================
+# Choose the reference yourself. Either one model name used for every dataset:
+export SG_REF_MODEL=3401none                        # <-- YOUR CHOICE
+export SG_REF_FOLDER=$TASK1                         # folder holding the reference fit (e.g. $TASK1 or $TASK2A)
+# or explicit keys per dataset (these win over SG_REF_MODEL), e.g.
+#   export SG_REF_KEY_GENE_3PRIME=3Prime-tr-3401none-gene
+#   export SG_REF_KEY_GENE_5PRIME=5Prime-tr-3401none-gene
+#   export SG_REF_KEY_ENHANCER_3PRIME=3Prime-tr-3403none-enhancer
+#   export SG_REF_KEY_ENHANCER_5PRIME=5Prime-tr-3403none-enhancer
+SG_FROM=$TASK1 SG_INTO=$TASK2B SG_RATETYPE=median julia --project=$SG_PROJECT $FIG23/22_stage_task2b_reffrozen.jl
+cd $SG_ROOT/swarm-$TASK2B-gene     && swarm -f fit.swarm -g 32 -t 18 --time 27:00:00 --module julialang --logdir logs
+cd $SG_ROOT/swarm-$TASK2B-enhancer && swarm -f fit.swarm -g 32 -t 18 --time 27:00:00 --module julialang --logdir logs
+cd $SG_ROOT
+# provenance (reference key/folder, R of reference vs candidate, frozen values):
+#   results/$TASK2B/fig23_task2B_provenance.csv
+unset SG_REF_MODEL SG_REF_FOLDER SG_REF_KEY_GENE_3PRIME SG_REF_KEY_GENE_5PRIME SG_REF_KEY_ENHANCER_3PRIME SG_REF_KEY_ENHANCER_5PRIME
+
+# =================================================================================================
+# STEP 5. Task 3 for Task 2A (repeat STEP 6 for Task 2B; the two are never mixed)
+# =================================================================================================
+# 5a. fit / convergence statistics, WAIC / AIC within each dataset
+julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2A
+# -> results/$TASK2A/fig23_fit_table.csv
+
+# 5b. simulate x100 + decode + AUROC + ON/OFF dwell times (+ FCS in the same swarm line): one swarm job per key
+SG_TASK=task2A SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2A --swarm
+# submit the printed line, e.g.
+cd $SG_ROOT/results/$TASK2A/fig23_sim/swarm && swarm -f fig23_sim_task2A.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs
+cd $SG_ROOT
+#   (to run a few keys interactively instead:
+#    SG_TASK=task2A SG_ONLY=3Prime-tr-3301none-gene julia --project=$SG_PROJECT -t 8 $FIG23/24_simulate_decode.jl $TASK2A
+#    Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2A/fig23_sim 200 1e-7 1.6666666666666667 )
+
+# 5c. FCS for any key whose swarm line did not finish the FCS (skips keys that already have it)
+Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2A/fig23_sim 200 1e-7 1.6666666666666667
+
+# 5d. one long table + summary for Task 2A
+SG_TASK=task2A julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK2A
+# -> results/$TASK2A/fig23_sim/fig23_long_task2A.csv.gz     (one long table, sim + cell columns,
+#                                                           individual ON/OFF dwells per cell)
+#    results/$TASK2A/fig23_sim/fig23_summary_task2A.csv     (mean, SD, 2.5/97.5% over the 100 sims,
+#                                                           experimental value next to it)
+#    results/$TASK2A/fig23_sim/fig23_counts_task2A.csv      (traces / frames vs planned 137 / 145 / 216)
+#    results/$TASK2A/fig23_sim/fig23_cells_task2A.csv       (cell index -> trace file)
+
+# =================================================================================================
+# STEP 6. Task 3 for Task 2B (same as STEP 5, separate outputs)
+# =================================================================================================
+julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2B
+SG_TASK=task2B SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2B --swarm
+cd $SG_ROOT/results/$TASK2B/fig23_sim/swarm && swarm -f fig23_sim_task2B.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs
+cd $SG_ROOT
+Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2B/fig23_sim 200 1e-7 1.6666666666666667
+SG_TASK=task2B julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK2B
+
+# =================================================================================================
+# STEP 7. Material to review (you select and save the best independent gene / enhancer models)
+# =================================================================================================
+ls -lh $SG_ROOT/results/$TASK1/fig23_fit_table.csv \
+       $SG_ROOT/results/$TASK2A/fig23_fit_table.csv  $SG_ROOT/results/$TASK2A/fig23_sim/fig23_*_task2A.csv* \
+       $SG_ROOT/results/$TASK2B/fig23_fit_table.csv  $SG_ROOT/results/$TASK2B/fig23_sim/fig23_*_task2B.csv* \
+       $SG_ROOT/results/$DWELL_GENE/dwelltime_report/ $SG_ROOT/results/$DWELL_ENH/dwelltime_report/
+# Reading the long table in R:
+#   d <- data.table::fread("results/<task folder>/fig23_sim/fig23_long_task2A.csv.gz")
+#   per-cell OFF CV:  d[statistic == "off_cv"]
+#   individual dwells: d[statistic == "dwell" & observable == "off" & censored == FALSE]
