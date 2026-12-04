@@ -39,37 +39,7 @@ function task_label(dir)
     return b
 end
 
-"Minimal CSV reader (fields quoted only when they hold commas or quotes, as the staging scripts write)."
-function read_csv_rows(path)
-    lines = readlines(path)
-    splitline(l) = begin
-        out = String[]; buf = IOBuffer(); q = false; i = 1
-        cs = collect(l)
-        while i <= length(cs)
-            c = cs[i]
-            if q
-                if c == '"' && i < length(cs) && cs[i+1] == '"'
-                    write(buf, '"'); i += 1
-                elseif c == '"'
-                    q = false
-                else
-                    write(buf, c)
-                end
-            elseif c == '"'
-                q = true
-            elseif c == ','
-                push!(out, String(take!(buf)))
-            else
-                write(buf, c)
-            end
-            i += 1
-        end
-        push!(out, String(take!(buf)))
-        out
-    end
-    hdr = splitline(lines[1])
-    [Dict(zip(hdr, splitline(l))) for l in lines[2:end] if !isempty(l)]
-end
+# read_csv_rows(path): defined in fig23_refit_common.jl ([review fix] moved there, shared with 21/22)
 
 "Parse measures_<key>.txt."
 function read_measures(path)

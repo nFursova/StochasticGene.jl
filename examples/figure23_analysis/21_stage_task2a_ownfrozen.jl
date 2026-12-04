@@ -137,7 +137,9 @@ println("spec check: all ", length(staged), " specs ok (no frozen index fitted, 
 const PROV_COLUMNS = ["task", "key", "source_key", "source_folder", "ratetype", "condition", "sample", "model", "R", "R_source",
                       "ntraces", "frozen_labels", "Rshift", "Eject", "noise_sd", "noise_mean_pop", "pertrace_noise",
                       "n_frozen_values", "trace_block_values_replaced", "fittedparam", "init_ratefile"]
-pf = write_provenance(joinpath(DESTDIR, "fig23_task2A_provenance.csv"), prov, PROV_COLUMNS)
+# [review fix] keep provenance rows of keys staged earlier into the same SG_INTO (e.g. the other condition)
+const PROV_FILE = joinpath(DESTDIR, "fig23_task2A_provenance.csv")
+pf = write_provenance(PROV_FILE, vcat(provenance_rows_to_keep(PROV_FILE, Set(s.key for s in staged)), prov), PROV_COLUMNS)
 println("provenance: $pf")
 println("submit (one swarm per condition):")
 foreach(s -> println("  ", s), submits)

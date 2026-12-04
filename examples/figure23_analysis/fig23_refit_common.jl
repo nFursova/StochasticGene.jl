@@ -340,6 +340,48 @@ function write_provenance(path, rows::Vector{<:AbstractDict}, columns)
     end
     return path
 end
+"Minimal CSV reader (fields quoted only when they hold commas or quotes, as write_provenance writes)."
+function read_csv_rows(path)   # [review fix] moved here from 23_fit_table.jl so 21/22 can merge provenance files
+    lines = readlines(path)
+    splitline(l) = begin
+        out = String[]; buf = IOBuffer(); q = false; i = 1
+        cs = collect(l)
+        while i <= length(cs)
+            c = cs[i]
+            if q
+                if c == '"' && i < length(cs) && cs[i+1] == '"'
+                    write(buf, '"'); i += 1
+                elseif c == '"'
+                    q = false
+                else
+                    write(buf, c)
+                end
+            elseif c == '"'
+                q = true
+            elseif c == ','
+                push!(out, String(take!(buf)))
+            else
+                write(buf, c)
+            end
+            i += 1
+        end
+        push!(out, String(take!(buf)))
+        out
+    end
+    hdr = splitline(lines[1])
+    [Dict{String,Any}(zip(hdr, splitline(l))) for l in lines[2:end] if !isempty(l)]
+end
+
+"""
+[review fix] Rows of an existing provenance file for keys NOT being staged now, so that staging a subset
+(SG_ONLY / SG_CONDITIONS) into an existing SG_INTO keeps the provenance of the keys staged earlier instead
+of overwriting the file with the new subset only.
+"""
+function provenance_rows_to_keep(path, staged_keys)
+    isfile(path) || return Dict{String,Any}[]
+    return [r for r in read_csv_rows(path) if !(get(r, "key", "") in staged_keys)]
+end
+
 fmtpairs(ps) = join(["$(first(p))=$(last(p))" for p in ps], ";")
 function fmtsummary(d)
     parts = String[]

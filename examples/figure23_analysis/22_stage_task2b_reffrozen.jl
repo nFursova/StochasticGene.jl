@@ -34,7 +34,7 @@
 #
 # Environment (defaults): SG_ROOT, SG_PROJECT=/data/$USER/sg201, SG_FROM (required),
 #   SG_REF_FOLDER=SG_FROM (results folder of the reference fits), SG_REF_MODEL / SG_REF_KEY_*,
-#   SG_INTO=fig23-task2B-<SG_TAG> if SG_TAG is set, else <SG_FROM>-task2B-ref<model or "keys">
+#   SG_INTO=fig23-task2B-<SG_TAG>-ref<model or "keys"> if SG_TAG is set, else <SG_FROM>-task2B-ref<model or "keys">
 #   SG_RATETYPE=median, SG_MAXTIME=86400, SG_NCHAINS=16, SG_PROPCV=0.05,
 #   SG_ONLY (comma list of key substrings), SG_CONDITIONS=gene,enhancer (filter)
 
@@ -50,8 +50,9 @@ isempty(REF_MODEL) && isempty(REF_KEYS) && error("""
     no reference given. Task 2B needs a reference chosen by you:
       SG_REF_MODEL=<model, e.g. 3401none>   or   SG_REF_KEY_<CONDITION>_<SAMPLE>=<key> (e.g. SG_REF_KEY_GENE_3PRIME)""")
 isempty(REF_MODEL) || model_spec(REF_MODEL)   # validates the name
-const INTO = String(strip(envstr("SG_INTO", haskey(ENV, "SG_TAG") ? "fig23-task2B-$(ENV["SG_TAG"])" :
-                                     FROM * "-task2B-ref" * (isempty(REF_MODEL) ? "keys" : REF_MODEL))))
+# [review fix] the SG_TAG default also names the reference, so two references never share a folder by default
+const INTO = String(strip(envstr("SG_INTO", (haskey(ENV, "SG_TAG") ? "fig23-task2B-$(ENV["SG_TAG"])" : FROM * "-task2B") *
+                                     "-ref" * (isempty(REF_MODEL) ? "keys" : REF_MODEL))))
 INTO in (FROM, REF_FOLDER) && error("SG_INTO must differ from SG_FROM and SG_REF_FOLDER")
 const MAXTIME = envfloat("SG_MAXTIME", 86400.0)
 const NCHAINS = envint("SG_NCHAINS", 16)
@@ -68,12 +69,15 @@ function reference_key(pk)
     envname = "SG_REF_KEY_" * uppercase(pk.cond) * "_" * (pk.joint ? "JOINT" : uppercase(pk.sample))
     haskey(REF_KEYS, envname) && return (REF_KEYS[envname], envname)
     isempty(REF_MODEL) && return nothing
+    # [review fix] there are no joint (shared-parameter) fits of hidden-unit models, so SG_REF_MODEL=<hidden model>
+    # has no reference for joint candidates: skip them (listed) instead of stopping the whole staging
+    pk.joint && model_spec(REF_MODEL).hidden && return nothing
     return ((pk.joint ? "$(pk.sample)-trs-" : "$(pk.sample)-tr-") * "$(REF_MODEL)-$(pk.cond)", "SG_REF_MODEL")
 end
 
 const REF_CACHE = Dict{String,Any}()
 function load_reference(refkey, pk)
-    get!(REF_CACHE, refkey) do
+    ref = get!(REF_CACHE, refkey) do
         toml = joinpath(REFDIR, "info_$refkey.toml")
         ratefile = joinpath(REFDIR, "rates_$refkey.txt")
         isfile(toml) || error("reference $refkey: $toml not found")
@@ -81,10 +85,12 @@ function load_reference(refkey, pk)
         spec = StochasticGene.read_run_spec(toml)
         rpk = parse_task_key(refkey)
         rpk === nothing && error("reference $refkey is not a Task-1 trace key")
-        (rpk.sample, rpk.cond, rpk.joint) == (pk.sample, pk.cond, pk.joint) ||
-            error("reference $refkey is not the same dataset (sample $(pk.sample), condition $(pk.cond)$(pk.joint ? ", joint" : ""))")
         (; key=refkey, spec, rf=read_ratefile(ratefile), m=model_spec(rpk.model), pk=rpk, ratefile)
     end
+    # [review fix] dataset check for EVERY candidate, not only for the first one that loads a cached reference
+    (ref.pk.sample, ref.pk.cond, ref.pk.joint) == (pk.sample, pk.cond, pk.joint) ||
+        error("reference $refkey is not the same dataset (sample $(pk.sample), condition $(pk.cond)$(pk.joint ? ", joint" : ""))")
+    return ref
 end
 
 runs, skipped = finished_runs(SRCDIR)
@@ -100,7 +106,9 @@ for run in runs
     pk === nothing && (push!(skipped, "$key (not a Task-1 trace key)"); continue)
     pk.cond in COND_FILTER || continue
     rk = reference_key(pk)
-    rk === nothing && (push!(skipped, "$key (no reference given for $(pk.sample) $(pk.cond))"); continue)
+    rk === nothing && (push!(skipped, "$key (no reference given for $(pk.sample) $(pk.cond)" *
+                             (pk.joint && !isempty(REF_MODEL) && model_spec(REF_MODEL).hidden ?
+                              "; $REF_MODEL has a hidden unit and no joint fit, set SG_REF_KEY_$(uppercase(pk.cond))_JOINT)" : ")")); continue)
     refkey, refsrc = rk
     check_into(DESTDIR, [key])
     ref = load_reference(refkey, pk)
@@ -176,6 +184,16 @@ for run in runs
     push!(prov, p)
 end
 isempty(staged) && error("nothing to stage from $SRCDIR (check SG_FROM / SG_ONLY / SG_CONDITIONS / the references)")
+# [review fix] refuse to restage a key of SG_INTO against a DIFFERENT reference (the specs and init files of the
+# earlier staging would be overwritten silently while its runs are pending); the provenance file records it
+const PROV_FILE = joinpath(DESTDIR, "fig23_task2B_provenance.csv")
+if isfile(PROV_FILE)
+    old = Dict(r["key"] => (get(r, "ref_key", ""), get(r, "ref_folder", "")) for r in read_csv_rows(PROV_FILE))
+    clash = [s.key for s in staged if haskey(old, s.key) && old[s.key] != (s.refkey, REF_FOLDER)]
+    isempty(clash) || error("""
+        $DESTDIR already has $(length(clash)) of these candidates staged against another reference
+        (e.g. $(first(clash)) <- $(old[first(clash)][1]) in $(old[first(clash)][2])). Use a fresh SG_INTO for each reference.""")
+end
 
 println("candidates: $SRCDIR")
 println("reference : $REFDIR")
@@ -209,7 +227,8 @@ println("spec check: all ", length(staged), " specs ok (no frozen index fitted, 
 const PROV_COLUMNS = ["task", "key", "source_key", "source_folder", "ref_key", "ref_folder", "ref_model", "ref_given_by", "ratetype",
                       "condition", "sample", "model", "R", "R_ref", "R_note", "ntraces", "frozen_labels", "Rshift", "Eject",
                       "noise_sd", "noise_mean_pop", "pertrace_noise", "n_frozen_values", "fittedparam", "init_ratefile"]
-pf = write_provenance(joinpath(DESTDIR, "fig23_task2B_provenance.csv"), prov, PROV_COLUMNS)
+# [review fix] keep provenance rows of keys staged earlier into the same SG_INTO (e.g. the other condition)
+pf = write_provenance(PROV_FILE, vcat(provenance_rows_to_keep(PROV_FILE, Set(s.key for s in staged)), prov), PROV_COLUMNS)
 println("provenance: $pf")
 println("submit (one swarm per condition):")
 foreach(s -> println("  ", s), submits)
