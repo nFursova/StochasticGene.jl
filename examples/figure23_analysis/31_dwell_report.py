@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Plots of the ON/OFF dwell-time report (step 2 of 2, after 31_dwell_report.jl), in two SEPARATE PDF files:
-the dwell-time fits (fitted to the ON/OFF histograms) and the trace fits (decoded experiment vs decoded simulations).
+the dwell-time fits (fitted to the ON/OFF histograms) and the trace fits (decoded experiment vs simulated reporter counts).
 
     python3 31_dwell_report.py FOLDER [FOLDER ...] --out report.pdf [--root SG_ROOT] [--dwell | --trace]
 
@@ -26,16 +26,15 @@ histograms (dataset):
      survival), data (points) vs the fitted model (line); title: key, dAIC, dWAIC, KS ON/OFF, Rhat
 Trace fits (report_tracefits.pdf). Per folder and dataset (condition x sample, joint fits separately):
   1. ranking page: models ranked by AIC_sim (simulation-based: -2 sum_k n_k log p_k + 2 n_params, p_k the pooled
-     pmf of the decoded simulations), with LL per event, p_KS and p_LL (Monte-Carlo goodness of fit; small = the
+     pmf of the simulations), with LL per event, p_KS and p_LL (Monte-Carlo goodness of fit; small = the
      experiment is unlike the model's own simulations), band coverage ON / OFF and the trace fit's own delta AIC
   2. model pages, two models per page in order of delta AIC_sim: 3 rows x 3 columns per model:
-     rows 1-2 (ON, OFF) x (PDF, CDF, survival): decoded experiment (points, grey = 95% cell bootstrap), decoded
-       simulations (mean over simulations = line, 2.5-97.5% band over simulations = shading), simulated truth before
-       decoding (pooled, thin dashed);
+     rows 1-2 (ON, OFF) x (PDF, CDF, survival): decoded experiment (points, grey = 95% cell bootstrap), simulated
+       reporter counts (mean over simulations = line, 2.5-97.5% band over simulations = shading);
      row 3, autocorrelation G(tau) (25_fcs.R, fcs_<key>.csv.gz; positive lags, log time axis) of the raw intensity,
        ON (binary, reporter > 0) and the reporter count: experiment (points, grey = +/- 1.96 bootstrap SE) vs
-       simulations (mean, 2.5-97.5% band; raw = simulated intensities on the raw scale, ON / reporter = decoded
-       simulations; dashed = simulated truth before decoding). ACF coverage = fraction of lags where the
+       simulations (mean, 2.5-97.5% band of the simulated ON / reporter count; the raw intensity is not
+       simulated, so that panel shows the experiment only). ACF coverage = fraction of lags where the
        experimental G lies inside the simulation band. The row is empty when 25_fcs.R has not run for the key.
      title: key, dAIC_sim, LL/event, p_KS and coverage ON/OFF, ACF coverage, trace-fit dAIC
   Also written: report_tracefits_acf.csv (the plotted autocorrelation summaries); the ranking CSV gets
@@ -56,7 +55,7 @@ BEST = ["#d1495b", "#2a78d6", "#3c9d5d"]     # the three best models (validated 
 OTHER = "#c8c8c8"
 DATA = "black"
 MODEL = "#d1495b"                            # dwell fits: fitted model
-SIM = "#2a78d6"                              # trace fits: decoded simulations
+SIM = "#2a78d6"                              # trace fits: simulations
 TRUTH = "#555555"                            # trace fits: simulated truth
 KINDS = ["pdf", "cdf", "survival"]
 YLABEL = {"pdf": "probability per bin", "cdf": "fraction in this bin or earlier",
@@ -351,26 +350,28 @@ ACF_OBS = [("signal", "raw intensity"), ("binary", "ON (reporter > 0)"), ("repor
 
 def load_acf(simdir, key):
     """Autocorrelation summaries of one key from 25_fcs.R (fcs_<key>.csv.gz), positive lags only: per observable
-    and lag the experimental G and bootstrap SE, and over the simulations (raw = sim_truth intensities; ON and
-    reporter = sim_decoded) the mean and 2.5/97.5% quantiles, plus the sim_truth mean for ON / reporter.
+    and lag the experimental G and bootstrap SE, and over the simulations (simulated reporter counts, sim_truth;
+    the raw intensity is not simulated) the mean and 2.5/97.5% quantiles. Older runs with decoded simulations:
+    ON / reporter from sim_decoded plus the sim_truth mean.
     None when the file is missing."""
     f = Path(simdir) / key / f"fcs_{key}.csv.gz"
     if not f.exists():
         return None
     a = pd.read_csv(f, usecols=["sim", "source", "observable", "statistic", "x", "value"])
     a = a[a["x"] > 0]
+    has_dec = bool((a["source"] == "sim_decoded").any())   # older runs of 24 decoded the simulations
     out = []
     for obs, _ in ACF_OBS:
         e = a[(a["source"] == "experimental") & (a["observable"] == obs)]
         res = pd.DataFrame({"exp_G": e[e["statistic"] == "G"].groupby("x")["value"].mean(),
                             "exp_G_se": e[e["statistic"] == "G_se"].groupby("x")["value"].mean()})
-        simsrc = "sim_truth" if obs == "signal" else "sim_decoded"
+        simsrc = "sim_decoded" if (has_dec and obs != "signal") else "sim_truth"
         sm = a[(a["source"] == simsrc) & (a["observable"] == obs) & (a["statistic"] == "G")]
         if not sm.empty:
             g = sm.groupby("x")["value"]
             res = res.join(pd.DataFrame({"sim_mean": g.mean(), "sim_q025": g.quantile(0.025),
                                          "sim_q975": g.quantile(0.975)}), how="outer")
-        if obs != "signal":
+        if obs != "signal" and has_dec:
             tr = a[(a["source"] == "sim_truth") & (a["observable"] == obs) & (a["statistic"] == "G")]
             if not tr.empty:
                 res = res.join(tr.groupby("x")["value"].mean().rename("truth_mean"), how="outer")
@@ -446,9 +447,10 @@ def draw_trace_block(axes, payload):
                 show = hi > floor
                 lo = np.where(show, np.maximum(lo, floor), np.nan)
                 hi = np.where(show, hi, np.nan)
-            ax.fill_between(t, lo, hi, color=SIM, alpha=0.22, lw=0, label="decoded sims, 95% band", zorder=1)
-            ax.plot(t, mean, color=SIM, lw=1.6, label="decoded sims, mean", zorder=3)
-            ax.plot(t, tr, color=TRUTH, lw=0.8, ls="--", label="simulated truth", zorder=2)
+            ax.fill_between(t, lo, hi, color=SIM, alpha=0.22, lw=0, label="simulations, 95% band", zorder=1)
+            ax.plot(t, mean, color=SIM, lw=1.6, label="simulations, mean", zorder=3)
+            if np.isfinite(tr).any():                      # only for older runs with decoded simulations
+                ax.plot(t, tr, color=TRUTH, lw=0.8, ls="--", label="simulated truth", zorder=2)
             draw_exp_band(ax, t, dd, "exp", kind, "experiment, 95% bootstrap (cells)")
             ax.plot(t, e, "o", ms=2.8, color=DATA, label="decoded experiment", zorder=5)
             if kind != "cdf":
@@ -480,8 +482,8 @@ def trace_model_pages(group, dists, title, acfs):
              f'{fmt(fit.get("acf_coverage_binary"), ".2f")}/{fmt(fit.get("acf_coverage_reporter"), ".2f")}')
         blocks.append((t, (d, acf)))
     yield from model_pages(blocks, draw_trace_block,
-                       f"TRACE FITS. {title}: decoded experiment (points; grey: 95% cell bootstrap) vs decoded "
-                       f"sims (blue: mean, 95% band); row 3: autocorrelation; by delta AIC_sim", nrows=3)
+                       f"TRACE FITS. {title}: decoded experiment (points; grey: 95% cell bootstrap) vs "
+                       f"simulations (blue: mean, 95% band); row 3: autocorrelation; by delta AIC_sim", nrows=3)
 
 
 def trace_ranking_page(group, title):
@@ -498,7 +500,7 @@ def trace_ranking_page(group, title):
     bar_ranking(ax, group["model"], group["delta_AIC_sim"].to_numpy(), texts,
                 "delta AIC_sim + 1 (log scale; dotted = 2, dashed = 10)")
     ax.set_title(f"TRACE FITS. {title}: models ranked by AIC_sim (decoded experimental dwells under the pooled "
-                 f"decoded simulations); pairs are ON/OFF", fontsize=10, loc="left")
+                 f"simulated reporter counts); pairs are ON/OFF", fontsize=10, loc="left")
     h = fig.get_size_inches()[1]
     fig.text(0.01, 0.15 / h, "Each model decodes the experimental traces itself, so the experimental dwells (events) can "
              "differ between models. p_KS / p_LL >= 1/(1 + simulations).", fontsize=7, color="#444444")

@@ -20,20 +20,18 @@
 #   2. Counts check: number of traces and frames per trace, printed against the planned numbers
 #      (SG_PLANNED_3PRIME=137, SG_PLANNED_5PRIME=145, SG_PLANNED_FRAMES=216) and recorded in
 #      meta_<key>.toml and cells_<key>.csv (cell index -> trace file, nframes, median, ...).
-#   3. Simulation (SG_NSIM repeats, deterministic seed per key and simulation): simulated cell i has
-#      the length of experimental trace i and uses trace i's noise parameters. The hidden state
-#      sequence is drawn from the exact frame-to-frame Markov chain of the fitted model (one-frame
-#      transition matrix A = exp(Q * interval) and the stationary start p0 -- the same a, p0 the HMM
-#      likelihood uses), and the intensity of each frame from the model's emission distribution of
-#      that state. This is the fitted generative model itself, sampled exactly at the frame times
-#      (equivalent in distribution to a Gillespie run read out every frame). Intensities are in the
-#      fit's zero-median space (not median-shifted again).
-#   4. Decoding of every simulated and experimental trace with the same model and the cell's own
-#      noise: Viterbi path (as predictedtraces) -> decoded reporter count of the observed unit, and
-#      forward-backward posterior P(reporters > 0). AUROC (score = posterior, truth = simulated
-#      reporters > 0) per cell and pooled per simulation.
+#   3. Simulation (SG_NSIM repeats, deterministic seed per key and simulation) with StochasticGene's
+#      own simulator, StochasticGene.simulate_trace_vector (Gillespie; the coupled method for
+#      hidden-unit models, with the fit's coupling tuple), at the fitted kinetic rates of the rate row
+#      (population block). Before the first frame the package burns in for SG_EQUIL_TIMESCALES [10]
+#      time constants of the slowest rate (its default). Only the reporter count of the observed unit
+#      is kept (column 3 of the simulator trace, one value per frame): no emission noise is simulated
+#      (4 placeholder emission parameters are passed and the intensity column is discarded). Simulated
+#      cell i has the length of experimental trace i, and each simulation has as many cells as the data.
+#   4. Decoding of every experimental trace with the fitted model and its own noise parameters
+#      (StochasticGene.set_b + viterbi, as predictedtraces) -> decoded reporter count of the observed unit.
 #   5. ON/OFF dwell times (ON = reporter count of the observed unit > 0; one frame resolution,
-#      minutes) from the simulated truth, the decoded simulations and the decoded experimental traces:
+#      minutes) from the simulated reporter counts and the decoded experimental traces:
 #      every dwell with its cell and a censored flag (dwell touching the first or last frame); PDF,
 #      CDF, survival over all dwells, censored included (SG_DWELL_INCLUDE_CENSORED=false: uncensored only), on a
 #      one-frame grid out to the longest trace; per-cell ON fraction, mean reporter count, OFF-time CV
@@ -46,30 +44,26 @@
 #
 # Output (SG_OUTDIR, default <RESULTFOLDER>/simulations), one folder per key:
 #   <key>/rows_<key>.csv.gz     long rows (schema below), without FCS
-#   <key>/traces_<key>.csv.gz   sim, cell, frame, intensity, signal, reporters_true, reporters_decoded,
-#                               posterior_on (sim 0 = experimental; signal = raw intensity for the FCS
-#                               step, see signal below)
+#   <key>/traces_<key>.csv.gz   sim, cell, frame, reporters, signal (sim 0 = experimental: Viterbi-decoded
+#                               reporters and the raw intensity the fit read; sims: simulated reporters,
+#                               signal NA). Input of 25_fcs.R.
 #   <key>/cells_<key>.csv       cell, trace_file, nframes, raw_median, ... (cell index map)
 #   <key>/meta_<key>.toml       counts check, settings, rates used; written last (= key finished)
 # Long-row schema (shared with 25_fcs.R and 26_collect_long_table.jl):
 #   task, condition, sample, model, key, sim, cell, source, observable, statistic, x, value, censored
 #   sim 0 = experimental and model_theory, 1..SG_NSIM simulations; cell 1-based trace index or "all";
-#   source experimental | sim_truth | sim_decoded | model_theory
+#   source experimental (decoded) | sim_truth (simulated reporter counts) | model_theory
 #   observable / statistic:
 #     on, off      dwell (x = dwell index in the cell, value minutes, censored), pdf / cdf / survival
 #                  (x = minutes; pdf = fraction of dwells in that one-frame bin), n_dwell, off_cv (off),
 #                  model_theory also pdf_sampled / cdf_sampled / survival_sampled
-#     binary       on_fraction, auroc (sim_decoded only)
+#     binary       on_fraction
 #     reporter     mean_reporters
 #     (25_fcs.R adds reporter / binary / signal with statistic G, and G_se for experimental)
 #   Missing values are written NA, undefined numbers NaN.
 #
-# signal (raw-intensity scale, for the FCS of the intensity): the loader's zero-median transform is
-#   y_i = (raw_i - median(raw_i)) / scale,  scale = max(1, max_j median(raw_j))   (StochasticGene
-#   zero_median, over all traces of the sample). The fitted noise lives in y space, so simulated
-#   intensities are y-space values; signal = y_sim * scale + median(raw_i) of the PAIRED experimental
-#   trace i is the exact inverse of the fit's own transform. Experimental signal = the raw column
-#   the fit read. The script checks that the loaded traces equal (raw - median)/scale before using it.
+# signal (experimental only, for the FCS of the raw intensity) = the raw column the fit read; the script
+#   checks that the loaded traces equal (raw - median)/scale (StochasticGene zero_median) before using it.
 #
 # Settings (environment variables, defaults in brackets):
 #   SG_ROOT                project root                                [/data/Larsonlab/Nadya/StochasticGene]
@@ -86,7 +80,9 @@
 #   SG_WRITE_TRACES        write traces_<key>.csv.gz (needed by FCS)   [true]
 #   SG_GZIP                gzip the long files (needs gzip on PATH)    [true]
 #   SG_OVERWRITE           redo keys that already have meta_<key>.toml [false]
-#   SG_EXACT_A             one-frame matrix as exp(interval*Q), as 05  [true]
+#   SG_EXACT_A             one-frame matrix as exp(interval*Q), as 05  [true]  (decoding and theory)
+#   SG_EQUIL_TIMESCALES    simulator burn-in, slowest-rate time consts [10]
+#   SG_TAIL_FRAMES         extra frames simulated, then cut            [8]
 #   SG_DATAPATH_OVERRIDE   read the traces from here instead           [""]
 #   SG_QUIET_LOAD          silence make_structures' printing           [true]
 #   SG_STAGE_SWARM         same as --swarm                             [false]
@@ -95,7 +91,7 @@
 #          SG_FCS_BOOT [200], SG_FCS_EPS [1e-7]
 #
 # Joint keys (3Prime-5Prime-trs-<model>-<condition>, shared-parameter path): each sample is
-# simulated with the shared kinetic block and its own per-trace noise columns, read from the rate
+# simulated with the shared kinetic block and decoded with its own per-trace noise columns, read from the rate
 # file header (noiseparam_<p>_..._<dataset>_trace...), as 05_postprocess.jl projects them; the
 # outputs of such a key are written once per sample, as key <key>-<sample>. Keys whose layout cannot
 # be resolved are skipped with a printed reason.
@@ -187,7 +183,7 @@ function open_out(f, path)
 end
 
 const HEADER = "task,condition,sample,model,key,sim,cell,source,observable,statistic,x,value,censored"
-const TRACE_HEADER = "sim,cell,frame,intensity,signal,reporters_true,reporters_decoded,posterior_on"
+const TRACE_HEADER = "sim,cell,frame,reporters,signal"
 
 "Row writer: prefix = task,condition,sample,model,key"
 struct RowCtx
@@ -217,66 +213,62 @@ function resolve_datapath(dp::AbstractString)
 end
 
 # ------------------------------------------------------------------------------------------
-# HMM pieces. Forward-backward is local: StochasticGene's backward_scaled (src/hmm.jl) starts the
-# backward recursion from ones and ADDS the sum, which mixes the filtered distribution into the
-# smoothed posterior, so posterior_state_probabilities / posterior_burst_probability are not used.
+# decoding of the experimental traces (StochasticGene.set_b + viterbi)
 # ------------------------------------------------------------------------------------------
-"""Scaled forward-backward: posterior state probabilities gamma[N, T] (columns sum to 1)."""
-function posterior_gamma(a::Matrix{Float64}, b::Matrix{Float64}, p0::Vector{Float64})
-    N, T = size(b)
-    α = zeros(N, T); β = ones(N, T); c = zeros(T)
-    at = Matrix(transpose(a))
-    @views α[:, 1] .= p0 .* b[:, 1]
-    c[1] = max(sum(@view α[:, 1]), floatmin(Float64)); @views α[:, 1] ./= c[1]
-    tmp = zeros(N)
-    for t in 2:T
-        LA.mul!(tmp, at, @view α[:, t-1])
-        @views α[:, t] .= tmp .* b[:, t]
-        c[t] = max(sum(@view α[:, t]), floatmin(Float64)); @views α[:, t] ./= c[t]
-    end
-    for t in T-1:-1:1
-        @views tmp .= b[:, t+1] .* β[:, t+1]
-        LA.mul!(view(β, :, t), a, tmp)
-        @views β[:, t] ./= c[t+1]
-    end
-    γ = α .* β
-    for t in 1:T
-        s = sum(@view γ[:, t])
-        @views γ[:, t] ./= (s > 0 && isfinite(s) ? s : 1.0)
-    end
-    γ
-end
-
-"ROC AUC with average ranks for ties (StochasticGene.auc_binary_score when present)."
-function auc_local(scores, truth)
-    s = Float64.(vec(scores)); y = Bool.(vec(truth))
-    npos = count(y); nneg = length(y) - npos
-    (npos == 0 || nneg == 0) && return NaN
-    order = sortperm(s); ranks = zeros(length(s)); i = 1
-    while i <= length(s)
-        j = i
-        while j < length(s) && s[order[j+1]] == s[order[i]]
-            j += 1
-        end
-        ranks[order[i:j]] .= (i + j) / 2
-        i = j + 1
-    end
-    (sum(ranks[y]) - npos * (npos + 1) / 2) / (npos * nneg)
-end
-const AUC = isdefined(SG, :auc_binary_score) ? SG.auc_binary_score : auc_local
-
-"Emission matrix b[N, T]: StochasticGene.set_b when it accepts (trace, d), else pdf directly."
+"Emission matrix b[N, T] of one trace (StochasticGene.set_b)."
 emission_b(x::Vector{Float64}, d) = SG.set_b(x, d)
 
-"Sample a state path of length T from the chain (cumulative rows of a, columns = from-state)."
-function sample_states!(s::Vector{Int}, cumA::Matrix{Float64}, cp0::Vector{Float64}, rng)
-    N = length(cp0)
-    s[1] = min(searchsortedfirst(cp0, rand(rng) * cp0[end]), N)
-    for t in 2:length(s)
-        col = @view cumA[:, s[t-1]]
-        s[t] = min(searchsortedfirst(col, rand(rng) * col[end]), N)
+# ------------------------------------------------------------------------------------------
+# simulation: StochasticGene.simulate_trace_vector, reporter counts only
+# ------------------------------------------------------------------------------------------
+const EQUIL = envfloat("SG_EQUIL_TIMESCALES", 10.0)
+const TAIL_FRAMES = envint("SG_TAIL_FRAMES", 8)
+const MAX_DOUBLINGS = 6
+const PLACEHOLDER_NOISE = [0.0, 1.0, 1.0, 1.0]    # emission parameters the simulator needs; intensity not used
+
+"""
+Arguments of StochasticGene.simulate_trace_vector for one key: the fitted kinetic rates as the fit's own
+prepare_rates splits the rate row (population block), 4 placeholder emission parameters after each observed
+unit, and for coupled models the coupling strengths after the units, with the fit's coupling tuple.
+"""
+function sim_args(spec, kinetic, coupled::Bool)
+    tr, G, R, S, ins = spec[:transitions], spec[:G], spec[:R], spec[:S], spec[:insertstep]
+    if coupled
+        rr, cs = kinetic
+        r = Float64[]
+        for i in eachindex(R)
+            append!(r, Float64.(rr[i][1:SG.num_rates(tr[i], R[i], S[i], ins[i])]))
+            R[i] > 0 && append!(r, PLACEHOLDER_NOISE)
+        end
+        append!(r, Float64.(cs))
+        count(>(0), collect(R)) == 1 || error("coupled model with $(count(>(0), collect(R))) observed units: one is supported")
+        return (r=r, coupled=true, transitions=tr, G=Tuple(G), R=Tuple(R), S=Tuple(S), insertstep=Tuple(ins),
+                coupling=spec[:coupling])
     end
-    s
+    n = SG.num_rates(tr, R, S, ins)
+    return (r=vcat(Float64.(kinetic[1:n]), PLACEHOLDER_NOISE), coupled=false, transitions=tr, G=G, R=R, S=S,
+            insertstep=ins, coupling=tuple())
+end
+
+"""
+Reporter count of the observed unit at T frames, from StochasticGene.simulate_trace_vector (column 3 =
+reporters; hidden units return no column). The package burns in before the first frame (SG_EQUIL_TIMESCALES
+time constants of the slowest rate). It can return a frame or two fewer than totaltime / interval (frame-time
+rounding), so TAIL_FRAMES extra frames are simulated and the first T kept; the time doubles if still short.
+"""
+function simulate_reporters(sa, T::Int, dt::Float64)
+    tt = (T + TAIL_FRAMES) * dt
+    for _ in 0:MAX_DOUBLINGS
+        tr = sa.coupled ?
+             SG.simulate_trace_vector(sa.r, sa.transitions, sa.G, sa.R, sa.S, sa.insertstep, sa.coupling, dt, tt, 1;
+                                      col=3, equilibration_timescales=EQUIL)[1] :
+             SG.simulate_trace_vector(sa.r, sa.transitions, sa.G, sa.R, sa.S, sa.insertstep, dt, tt, 1;
+                                      col=3, equilibration_timescales=EQUIL)[1]
+        x = vec(tr)
+        length(x) >= T && return round.(Int, x[1:T])
+        tt *= 2
+    end
+    error("simulated trace still shorter than $T frames after $MAX_DOUBLINGS doublings")
 end
 
 # ------------------------------------------------------------------------------------------
@@ -548,51 +540,30 @@ end
 struct CellModel
     a::Matrix{Float64}
     p0::Vector{Float64}
-    cumA::Matrix{Float64}
-    cp0::Vector{Float64}
     d::Vector                     # emission distributions per state (observed unit)
 end
 
-"Decode one intensity vector: (viterbi reporters, posterior P(reporters>0))."
-function decode(x::Vector{Float64}, cm::CellModel, per_state, onstate::BitVector)
+"Decode one experimental intensity vector: Viterbi path -> reporter count per frame (as predictedtraces)."
+function decode(x::Vector{Float64}, cm::CellModel, per_state)
     b = emission_b(x, cm.d)
     N, T = size(b)
-    path = SG.viterbi(cm.a, b, cm.p0, N, T)
-    γ = posterior_gamma(cm.a, b, cm.p0)
-    pon = vec(sum(γ[onstate, :]; dims=1))
-    per_state[path], pon
+    per_state[SG.viterbi(cm.a, b, cm.p0, N, T)]
 end
 
-function simulate_one(sim, key, cells::Vector{CellModel}, lengths, per_state, onstate, signal_map, ctx, dt, K)
-    rng = RND.Xoshiro(sim_seed(key, sim))
+"One simulation of all cells: simulated reporter counts -> dwell rows (source sim_truth) and trace lines."
+function simulate_one(sim, key, sa, lengths, ctx, dt, K)
+    RND.seed!(sim_seed(key, sim))           # task-local RNG used by the simulator
     rows = IOBuffer(); tr = IOBuffer()
-    true_rep = Vector{Vector{Int}}(undef, length(cells))
-    dec_rep = Vector{Vector{Int}}(undef, length(cells))
-    scores = Float64[]; truth = Bool[]
-    cell_auc = zeros(length(cells))
-    for (i, cm) in enumerate(cells)
-        T = lengths[i]
-        s = sample_states!(Vector{Int}(undef, T), cm.cumA, cm.cp0, rng)
-        x = [rand(rng, cm.d[st]) for st in s]
-        rt = per_state[s]
-        rd, pon = decode(x, cm, per_state, onstate)
-        true_rep[i] = rt; dec_rep[i] = rd
-        y = rt .> 0
-        append!(scores, pon); append!(truth, y)
-        cell_auc[i] = AUC(pon, y)
+    rep = Vector{Vector{Int}}(undef, length(lengths))
+    for (i, T) in enumerate(lengths)
+        rep[i] = simulate_reporters(sa, T, dt)
         if WRITE_TRACES
             for t in 1:T
-                sig = signal_map === nothing ? NaN : x[t] * signal_map.scale + signal_map.medians[i]
-                print(tr, sim, ',', i, ',', t, ',', fmt(x[t]), ',', fmt(sig), ',', rt[t], ',', rd[t], ',', fmt(pon[t]), '\n')
+                print(tr, sim, ',', i, ',', t, ',', rep[i][t], ",NA\n")
             end
         end
     end
-    for i in eachindex(cells)
-        row!(rows, ctx, sim, i, "sim_decoded", "binary", "auroc", nothing, cell_auc[i])
-    end
-    row!(rows, ctx, sim, "all", "sim_decoded", "binary", "auroc", nothing, AUC(scores, truth))
-    dwell_rows!(rows, ctx, sim, "sim_truth", true_rep, dt, K)
-    dwell_rows!(rows, ctx, sim, "sim_decoded", dec_rep, dt, K)
+    dwell_rows!(rows, ctx, sim, "sim_truth", rep, dt, K)
     String(take!(rows)), String(take!(tr))
 end
 
@@ -631,13 +602,9 @@ function run_unit(u)
     cells = Vector{CellModel}(undef, n)
     for i in 1:n
         a, p0, _ = st.setups[st.idx[i]]
-        a = Matrix{Float64}(a); p0 = Vector{Float64}(p0)
-        ac = max.(a, 0.0)
-        cumA = cumsum(Matrix(transpose(ac)); dims=1)      # column j = cumulative row j of a
-        pc = max.(p0, 0.0)
         d = SG.set_d(st.noise[i], st.reporter)
         d isa AbstractVector && eltype(d) <: AbstractVector && (d = d[1])
-        cells[i] = CellModel(a, p0, cumA, cumsum(pc), collect(d))
+        cells[i] = CellModel(Matrix{Float64}(a), Vector{Float64}(p0), collect(d))
     end
 
     t0 = time()
@@ -649,12 +616,11 @@ function run_unit(u)
     exp_rows = IOBuffer(); exp_tr = IOBuffer()
     exp_rep = Vector{Vector{Int}}(undef, n)
     for i in 1:n
-        rd, pon = decode(loaded[i], cells[i], st.per_state, onstate)
+        rd = decode(loaded[i], cells[i], st.per_state)
         exp_rep[i] = rd
         if WRITE_TRACES
             for t in 1:lengths[i]
-                sig = sm === nothing ? NaN : sm.raw[i][t]
-                print(exp_tr, 0, ',', i, ',', t, ',', fmt(loaded[i][t]), ',', fmt(sig), ",NA,", rd[t], ',', fmt(pon[t]), '\n')
+                print(exp_tr, 0, ',', i, ',', t, ',', rd[t], ',', fmt(sm === nothing ? NaN : sm.raw[i][t]), '\n')
             end
         end
     end
@@ -703,7 +669,8 @@ function run_unit(u)
         println("    model theory (continuous): not available ($theory_note)")
     end
 
-    # simulations, threaded, written in order
+    # simulations (StochasticGene.simulate_trace_vector), threaded, written in order
+    sa = sim_args(u.spec, st.kinetic, st.coupled)
     nthreads = Threads.nthreads()
     chunk = max(2 * nthreads, 4)
     open_out(rows_path) do rio
@@ -714,7 +681,7 @@ function run_unit(u)
             for block in Iterators.partition(1:NSIM, chunk)
                 res = Vector{Tuple{String,String}}(undef, length(block))
                 Threads.@threads for j in eachindex(block)
-                    res[j] = simulate_one(block[j], outkey, cells, lengths, st.per_state, onstate, sm, ctx, dt, K)
+                    res[j] = simulate_one(block[j], outkey, sa, lengths, ctx, dt, K)
                 end
                 for (rr, tt) in res
                     write(rio, rr)
@@ -744,8 +711,9 @@ function run_unit(u)
         "ntraces_check" => ok_n, "frames_min" => minimum(lengths), "frames_max" => maximum(lengths),
         "planned_frames" => PLANNED_FRAMES, "frames_check" => ok_f,
         "nstates" => length(onstate), "coupled" => st.coupled,
-        "signal" => sm === nothing ? "unavailable: $(u.signal_note)" : "raw = y*scale + median_i",
-        "signal_scale" => sm === nothing ? NaN : sm.scale,
+        "signal" => sm === nothing ? "unavailable: $(u.signal_note)" : "experimental raw intensity",
+        "simulator" => "StochasticGene.simulate_trace_vector$(sa.coupled ? " (coupled)" : ""), reporter counts only",
+        "burnin_slowest_rate_timescales" => EQUIL, "simulated_rates" => sa.r,
         "theory_continuous" => cont === nothing ? "unavailable: $theory_note" : theory_note,
         "include_censored" => INCLUDE_CENSORED, "exact_A" => EXACT_A,
         "rates_used" => u.rates_used, "stochasticgene" => string(pkgversion(SG)),

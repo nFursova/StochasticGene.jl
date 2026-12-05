@@ -11,7 +11,7 @@ manual decisions are yours: the Task 2B reference, and the final independent gen
 | `21_stage_task2a_ownfrozen.jl` | Task 2A: each model's own noise, Rshift, Eject frozen; G, Initiate, hidden refit | `results/fig23-task2A-<tag>/`, `fig23_task2A_provenance.csv` |
 | `22_stage_task2b_reffrozen.jl` | Task 2B: your reference's noise, Rshift, Eject frozen (one architecture per reporter configuration, `SG_REF_ARCH`, or one model, `SG_REF_MODEL`); G, Initiate, hidden refit | `results/fig23-task2B-ref<model>-<tag>/`, `fig23_task2B_provenance.csv` |
 | `23_fit_table.jl` | fit / convergence statistics, AIC and WAIC within each dataset; `converged` = max Rhat < 1.1, min ESS > 100 and max \|Geweke\| < 3 (`convergence_failed` names the failed checks); `kinetic_converged` (with `kinetic_max_rhat`, `kinetic_min_ess`, `kinetic_max_geweke`) applies the same rule to the kinetic parameters only (StochasticGene's `transition_rates` + `coupling_parameters` groups), so the rates can be judged when the per-trace noise is not converged; `noise_*` columns give the noise group | `<folder>/fig23_fit_table.csv` |
-| `24_simulate_decode.jl` | 100 simulations matched to the data, decoding, AUROC, ON/OFF dwells | `<folder>/simulations/<key>/` |
+| `24_simulate_decode.jl` | 100 simulations with StochasticGene `simulate_trace_vector` (reporter counts only, matched to the number and lengths of the traces; hidden-unit models with the coupled simulator), Viterbi decoding of the experimental traces, ON/OFF dwells | `<folder>/simulations/<key>/` |
 | `25_fcs.R` | FCS with your `fcs_multitau_xcor_final.R`, as `0_experimental.R` | `<folder>/simulations/<key>/fcs_<key>.csv.gz` |
 | `26_collect_long_table.jl` | one long table + summary per task | `<folder>/simulations/fig23_long_<task>.csv.gz`, `fig23_summary_<task>.csv` |
 | `30_stage_dwell_expanded.jl` | parallel: ON/OFF dwell-time fits, same models, trace priors | `results/fig23-dwell-model-<cond>-<tag>/` |
@@ -38,15 +38,14 @@ Columns: `task, condition, sample, model, key, sim, cell, source, observable, st
 
 - `sim`: 0 is the experimental data and the model theory; 1-100 are the simulations.
 - `cell`: the trace index, mapped to trace files in `fig23_cells_<task>.csv`.
-- `source`: `experimental`, `sim_truth`, `sim_decoded` or `model_theory`.
+- `source`: `experimental`, `sim_truth` (simulated reporter counts) or `model_theory` (`sim_decoded` only in runs of the earlier version).
 - Individual dwells: `statistic = dwell`, `observable = on/off`, `x` = the dwell index within the cell,
   `value` = minutes, and `censored` is true when the dwell touches the first or last frame.
 - ON means reporter count > 0.
 - Distributions: `pdf`, `cdf` and `survival` (all dwells, censored included, one-frame bins;
   `SG_DWELL_INCLUDE_CENSORED=false` for uncensored only).
 - Per-cell statistics: `off_cv`, `on_fraction`, `mean_reporters`, `n_dwell`.
-- AUROC: `auroc`.
-- FCS: `G` (with `G_se` for the experimental data) for the `reporter`, `binary` and `signal` observables.
+- FCS: `G` (with `G_se` for the experimental data) for the `reporter` and `binary` observables, and `signal` (raw intensity) for the experiment only.
 
 ## Notes
 
@@ -69,7 +68,9 @@ Columns: `task, condition, sample, model, key, sim, cell, source, observable, st
   order and with trace-fit labels (e.g. dwell `Rate1_12`, the hidden k_f, is trace `Rate2_12`; dwell
   `Initiate2` is trace `Initiate1`); the trace noise parameters are listed with empty values.
 - **Dwell times of the trace fits:** `31_dwell_report.jl <task folder>` compares the dwells of the decoded
-  experimental traces with those of the decoded simulations (same decoder, trace lengths, censoring). The
+  experimental traces with those of the simulated reporter counts (StochasticGene's `simulate_trace_vector` at
+  the posterior-median rates, burn-in 10 time constants of the slowest rate, no emission noise; same trace
+  lengths and censoring). The
   experimental curves carry a 95% band from a cell bootstrap (1000 replicates, seed 1234, as in your R scripts);
   the dwell-fit histograms have no cell identity, so their band resamples dwells. Each model
   decodes the experiment itself, so the experimental dwell counts can differ slightly between models.

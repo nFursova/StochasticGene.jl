@@ -22,12 +22,10 @@
 #
 # Observables (column observable):
 #   reporter   reporter count of the observed unit: experimental = Viterbi-decoded (the predictedtraces
-#              Reporters, as 0_experimental.R), sim_truth = simulated, sim_decoded = decoded simulation
+#              Reporters, as 0_experimental.R), sim_truth = simulated by StochasticGene.simulate_trace_vector
 #   binary     1 * (reporter > 0) of the same
-#   signal     intensity on the raw scale: experimental = the raw trace column the fit read (before
-#              zero-median), sim_truth = simulated intensity mapped back through the inverse of the
-#              loader's zero-median transform (y * scale + median of the paired experimental trace;
-#              see 24_simulate_decode.jl). Not written for sim_decoded (same intensities as sim_truth).
+#   signal     experimental only: the raw trace column the fit read (before zero-median); the simulations
+#              carry no intensity (24_simulate_decode.jl simulates reporter counts only).
 #              Curves whose sums are not positive are NA in fcs_multitau_xcor_final.R (Gn needs
 #              Mdirect, Mdelayed > 0).
 #
@@ -88,10 +86,10 @@ process_key <- function(dir) {
   for (f in c("task", "condition", "sample", "model", "key"))
     if (is.null(meta[[f]])) stop(meta.file, ": field ", f, " missing")
   t0 <- Sys.time()
-  tr <- read.csv(tf, colClasses = c("integer", "integer", "integer", "numeric", "numeric", "numeric", "numeric", "numeric"),
-                 na.strings = c("NA"))
-  need <- c("sim", "cell", "frame", "intensity", "signal", "reporters_true", "reporters_decoded", "posterior_on")
-  if (!identical(names(tr), need)) stop(tf, ": unexpected columns ", paste(names(tr), collapse = ","))
+  tr <- read.csv(tf, colClasses = c("integer", "integer", "integer", "numeric", "numeric"), na.strings = c("NA"))
+  need <- c("sim", "cell", "frame", "reporters", "signal")
+  if (!identical(names(tr), need)) stop(tf, ": unexpected columns ", paste(names(tr), collapse = ","),
+                                        " (expected ", paste(need, collapse = ","), "; rerun 24_simulate_decode.jl)")
   tr <- tr[order(tr$sim, tr$cell, tr$frame), ]
   by.sim <- split(seq_len(nrow(tr)), tr$sim)
   sims <- as.integer(names(by.sim))
@@ -113,11 +111,10 @@ process_key <- function(dir) {
   for (s in sims) {
     idx <- by.sim[[as.character(s)]]
     cells <- split(idx, tr$cell[idx])
-    sources <- if (s == 0) list(experimental = "reporters_decoded") else
-                 list(sim_truth = "reporters_true", sim_decoded = "reporters_decoded")
+    sources <- if (s == 0) list(experimental = "reporters") else list(sim_truth = "reporters")
     for (src in names(sources)) {
       col <- sources[[src]]
-      obs.list <- c("reporter", "binary", if (src != "sim_decoded") "signal")
+      obs.list <- c("reporter", "binary", if (s == 0) "signal")
       for (obs in obs.list) {
         vals <- lapply(cells, function(ii) {
           if (obs == "signal") tr$signal[ii] else {

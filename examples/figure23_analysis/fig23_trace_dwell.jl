@@ -169,7 +169,8 @@ function n_params_of(fittable, resultdirs, source_key)
 end
 
 """Dwell counts (censored included unless SG_DWELL_INCLUDE_CENSORED=false) in one-frame bins 1..K, streamed from a rows file (gzip -dc for .gz):
-experimental (sim 0) as a K-vector, sim_decoded and sim_truth as K x nsim matrices, per dwell type."""
+experimental (sim 0) as a K-vector, sim_decoded and sim_truth as K x nsim matrices, per dwell type. Without
+sim_decoded rows (current 24_simulate_decode.jl: simulated reporter counts only) the first is sim_truth."""
 function read_dwell_counts(file, K, dt, nsim)
     expc = Dict(t => zeros(Int, K) for t in TD_DTTYPES)
     expcell = Dict(t => Dict{String,Vector{Int}}() for t in TD_DTTYPES)   # experimental counts per cell
@@ -208,6 +209,13 @@ function read_dwell_counts(file, K, dt, nsim)
         end
     end
     nout > 0 && println("  $(basename(file)): $nout dwells longer than $K frames ignored")
+    # 24_simulate_decode.jl now simulates reporter counts only (no decoded simulations): the simulated
+    # dwells (sim_truth) are then the simulations the experiment is compared with, and the separate
+    # "truth" curves / KS_truth (truth before decoding) do not apply (left NaN)
+    if all(t -> sum(dec[t]) == 0, TD_DTTYPES)
+        dec = tru
+        tru = Dict(t => zeros(Int, K, nsim) for t in TD_DTTYPES)
+    end
     cellmat = Dict(t => (isempty(expcell[t]) ? zeros(Int, K, 0) : reduce(hcat, values(expcell[t]))) for t in TD_DTTYPES)
     return expc, dec, tru, ncens, cellmat
 end

@@ -5,8 +5,8 @@ Report of the ON/OFF dwell times of the Figure 2/3 fits, in two SEPARATE analyse
      histograms against the fitted models, the models ranked within each set of histograms (AIC, WAIC, KS, Rhat),
      and the posterior-median rates (SG_RATETYPE) mapped onto the trace-fit rate order and labels.
   B. trace fits (Task 1 / 2A / 2B, after 24_simulate_decode.jl): the ON/OFF dwells of the Viterbi-decoded
-     experimental traces against the dwells of the decoded simulations of each fitted model (like with like: same
-     decoder, same trace lengths and censoring), a simulation-based log likelihood / AIC_sim and Monte-Carlo
+     experimental traces against the dwells of the simulated reporter counts of each fitted model
+     (StochasticGene.simulate_trace_vector; same trace lengths and censoring), a simulation-based log likelihood / AIC_sim and Monte-Carlo
      goodness-of-fit tests.
 
     julia --project=$SG_PROJECT 31_dwell_report.jl RESULTFOLDER [RESULTFOLDER ...] [--dwell | --trace]
@@ -78,7 +78,7 @@ converged = ALL of max Rhat < 1.1, min ESS > 100, max |Geweke z| < 3 (SG_RHAT_MA
 convergence_failed names the checks that failed. AIC/WAIC of fits that are not converged are not reliable yet.
 
 ---------------------------------------------------------------------------------------------------------------
-B. Trace fits (dwells of the decoded experiment vs the decoded simulations, 24_simulate_decode.jl)
+B. Trace fits (dwells of the decoded experiment vs the simulated reporter counts, 24_simulate_decode.jl)
 ---------------------------------------------------------------------------------------------------------------
 For every finished key of <RESULTFOLDER>/simulations (<key>/meta_<key>.toml and rows_<key>.csv.gz; joint keys as
 their <key>-<sample> folders) the individual dwells (statistic dwell) are streamed from rows_<key>.csv.gz
@@ -87,7 +87,7 @@ pdf/cdf/survival rows of 24 and in the dwell-time histograms (SG_DWELL_INCLUDE_C
 only). The simulations have the same trace lengths, so they are censored like the data. Dwell lengths are binned on the one-frame grid k = 1..K,
 k = round(minutes / interval), K = the longest trace (meta frames_max). ON and OFF are treated separately.
 Notation, for one dwell type: n_k = experimental (source experimental, sim 0 = Viterbi-decoded experimental
-traces) dwells of k frames, N = sum_k n_k; m_sk = sim_decoded dwells of k frames in simulation s = 1..S
+traces) dwells of k frames, N = sum_k n_k; m_sk = simulated dwells (sim_truth; sim_decoded in older runs) of k frames in simulation s = 1..S
 (S = nsim, normally 100), M_s = sum_k m_sk, M_k = sum_s m_sk, M = sum_k M_k.
 
   pooled simulated pmf   p_k = (M_k + 0.5) / (M + 0.5 K)                 (pseudocount 0.5 per bin)
@@ -127,7 +127,7 @@ Written into <simdir>/dwell_report/ (<simdir> = <RESULTFOLDER>/simulations):
     folder, key, dttype, time, exp_pdf, exp_cdf, exp_survival,
     sim_mean_<s>, sim_q025_<s>, sim_q975_<s> for <s> = pdf, cdf, survival (mean and 2.5/97.5% quantiles over the
       S' simulations of the per-simulation distribution),
-    pooled_pdf, pooled_cdf, pooled_survival (all sim_decoded dwells pooled, no pseudocount),
+    pooled_pdf, pooled_cdf, pooled_survival (all simulated dwells pooled, no pseudocount),
     truth_pdf, truth_cdf, truth_survival (all sim_truth dwells pooled),
     exp_q025_<s>, exp_q975_<s>: 95% band of the experimental curve, bootstrap over CELLS (cells with a dwell of
       that type; SG_EXP_BOOT replicates [1000], SG_EXP_BOOT_SEED [1234])
@@ -482,6 +482,6 @@ end   # dwell_fit_report
 # ------------------------------------------------------------------------------------------
 isempty(FOLDERS) || dwell_fit_report(FOLDERS)
 if !isempty(TRACE_FOLDERS)
-    isempty(FOLDERS) || println("\n==== trace fits: dwells of the decoded experiment vs decoded simulations ====")
+    isempty(FOLDERS) || println("\n==== trace fits: dwells of the decoded experiment vs the simulations ====")
     trace_dwell_report(TRACE_FOLDERS; quiet=QUIET)
 end

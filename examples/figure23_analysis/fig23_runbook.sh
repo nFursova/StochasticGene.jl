@@ -14,12 +14,13 @@
 #   22_stage_task2b_reffrozen.jl Task 2B  refit, all models frozen at YOUR reference's noise / Rshift / Eject
 #   fig23_refit_common.jl        shared by 21 and 22
 #   23_fit_table.jl              Task 3.1-3.2  fit / convergence statistics, WAIC / AIC within each dataset
-#   24_simulate_decode.jl        Task 3.3-3.6, 3.9  simulate x100, decode, AUROC, ON/OFF dwell times
+#   24_simulate_decode.jl        Task 3.3-3.6, 3.9  simulate x100 (StochasticGene simulate_trace_vector, reporter
+#                                                   counts), decode the experiment, ON/OFF dwell times
 #   25_fcs.R                     Task 3.7  FCS with your fcs_multitau_xcor_final.R (as 0_experimental.R)
 #   26_collect_long_table.jl     Task 3.8  one long table + summary (error bars) per task
 #   30_stage_dwell_expanded.jl   parallel task: ON/OFF dwell-time fits of the same models, trace priors
 #   31_dwell_report.jl / .py     dwell-time fits vs observed distributions, AIC / WAIC, KS, Rhat, rates in trace
-#                                order; trace fits: decoded experimental vs decoded simulated dwells (AIC_sim, p_KS)
+#                                order; trace fits: decoded experimental vs simulated dwells (AIC_sim, p_KS)
 #   fig23_trace_dwell.jl         helper of 31_dwell_report.jl (trace-fit dwell report)
 #   stochasticgene_coupled_dwell_patch.jl   runtime patch for coupled (hidden-unit) dwell-time fits
 exit 0   # safety: this file is a list of commands, not a script
@@ -175,7 +176,7 @@ unset SG_REF_ARCH SG_REF_MODEL SG_REF_FOLDER SG_REF_KEY_GENE_3PRIME SG_REF_KEY_G
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2A
 # -> results/$TASK2A/fig23_fit_table.csv
 
-# 5b. simulate x100 + decode + AUROC + ON/OFF dwell times (+ FCS in the same swarm line): one swarm job per key
+# 5b. simulate x100 (reporter counts) + decode the experiment + ON/OFF dwell times (+ FCS in the same swarm line): one swarm job per key
 #     FCS settings used by the swarm lines AND by 5c (keep them in one place so both agree):
 export SG_FCS_BOOT=200 SG_FCS_EPS=1e-7      # bootstrap reps; epsilon added to every trace before correlating
 SG_TASK=task2A SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2A --swarm
@@ -201,7 +202,7 @@ SG_TASK=task2A julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK
 #    results/$TASK2A/simulations/fig23_counts_task2A.csv      (traces / frames vs planned 137 / 145 / 216)
 #    results/$TASK2A/simulations/fig23_cells_task2A.csv       (cell index -> trace file)
 
-# 5e. ON/OFF dwells of the trace fits: decoded experiment vs decoded simulations (needs 5a and 5b)
+# 5e. ON/OFF dwells of the trace fits: decoded experiment vs simulated reporter counts (needs 5a and 5b)
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2A          # folder with simulations/ -> trace-fit analysis
 python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/simulations/dwell_report/report.pdf
 # -> report_tracefits.pdf: per model ON / OFF dwells (rows 1-2) and autocorrelation of raw intensity, ON and
