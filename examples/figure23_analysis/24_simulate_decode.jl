@@ -44,7 +44,7 @@
 #      (statistics pdf_sampled / cdf_sampled / survival_sampled), and the stationary ON fraction and
 #      mean reporter count.
 #
-# Output (SG_OUTDIR, default <RESULTFOLDER>/fig23_sim), one folder per key:
+# Output (SG_OUTDIR, default <RESULTFOLDER>/simulations), one folder per key:
 #   <key>/rows_<key>.csv.gz     long rows (schema below), without FCS
 #   <key>/traces_<key>.csv.gz   sim, cell, frame, intensity, signal, reporters_true, reporters_decoded,
 #                               posterior_on (sim 0 = experimental; signal = raw intensity for the FCS
@@ -79,7 +79,7 @@
 #   SG_NSIM                simulations per key                         [100]
 #   SG_RATETYPE            rate row: ml, mean, median, last            [median]
 #   SG_TASK                task label in the table                     [result folder name]
-#   SG_OUTDIR              output folder                               [<RESULTFOLDER>/fig23_sim]
+#   SG_OUTDIR              output folder                               [<RESULTFOLDER>/simulations]
 #   SG_SEED                base seed (per key and sim seeds derive)    [20261204]
 #   SG_DWELL_INCLUDE_CENSORED  censored dwells in pdf/cdf/survival     [true]
 #   SG_PLANNED_3PRIME / SG_PLANNED_5PRIME / SG_PLANNED_FRAMES          [137 / 145 / 216]
@@ -149,7 +149,7 @@ end
 
 const FOLDER = resolve_result_folder(POSARGS[1])
 const TASK = envstr("SG_TASK", basename(rstrip(FOLDER, '/')))
-const OUTDIR = abspath(envstr("SG_OUTDIR", joinpath(FOLDER, "fig23_sim")))
+const OUTDIR = abspath(envstr("SG_OUTDIR", joinpath(FOLDER, "simulations")))
 
 # ------------------------------------------------------------------------------------------
 # small utilities
@@ -984,7 +984,7 @@ function write_swarm(keylist)
     end
     already > 0 && println("already simulated (skipped; SG_OVERWRITE=true to redo): $already keys")
     isempty(lines) && error("no finished keys (with rates_<key>.txt) left to put in the swarm file")
-    path = joinpath(sdir, "fig23_sim_$TASK.swarm")
+    path = joinpath(sdir, "simulations_$TASK.swarm")
     write(path, join(lines, "\n") * "\n")
     println("swarm file : $path ($done keys)")
     println("submit     : cd $sdir && swarm -f $(basename(path)) -g $mem -t $threads --time $wall --module julialang$(isempty(fcs_r) ? "" : ",R") --logdir logs")

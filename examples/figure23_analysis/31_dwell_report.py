@@ -7,8 +7,8 @@ the dwell-time fits (fitted to the ON/OFF histograms) and the trace fits (decode
 FOLDER: a results folder under <root>/results (root: --root, else $SG_ROOT, else /data/Larsonlab/Nadya/StochasticGene)
 or an absolute path. Each folder is recognised by what 31_dwell_report.jl wrote into it:
   dwell-time-fit folder  <FOLDER>/dwelltime_report/fits.csv + distributions.csv
-  trace-fit folder       <FOLDER>/fig23_sim/dwell_report/trace_dwell_fits.csv + trace_dwell_distributions.csv
-                         (or <FOLDER>/dwell_report/... when FOLDER is the fig23_sim folder itself)
+  trace-fit folder       <FOLDER>/simulations/dwell_report/trace_dwell_fits.csv + trace_dwell_distributions.csv
+                         (or <FOLDER>/dwell_report/... when FOLDER is the simulations folder itself)
 --dwell / --trace use only that kind (a folder without it is an error). Outputs, next to --out (report.pdf):
   report_dwellfits.pdf  + report_dwellfits_model_ranking.csv   when any dwell-time-fit folder is given
   report_tracefits.pdf  + report_tracefits_model_ranking.csv   when any trace-fit folder is given
@@ -71,7 +71,7 @@ def folder_path(folder, root):
 
 
 def trace_report_dir(path):
-    for d in (path / "fig23_sim" / "dwell_report", path / "dwell_report"):
+    for d in (path / "simulations" / "dwell_report", path / "fig23_sim" / "dwell_report", path / "dwell_report"):
         if (d / "trace_dwell_fits.csv").exists():
             return d
     return None
@@ -96,7 +96,7 @@ def classify(folders, root, force):
         elif has_dwell:
             dwell.append(path)
         else:
-            raise SystemExit(f"{path}: neither dwelltime_report/fits.csv nor fig23_sim/dwell_report/trace_dwell_fits.csv; "
+            raise SystemExit(f"{path}: neither dwelltime_report/fits.csv nor simulations/dwell_report/trace_dwell_fits.csv; "
                              f"run 31_dwell_report.jl {folder} first")
     return dwell, trace
 
@@ -125,7 +125,7 @@ def read_trace(dirs):
     fits, dists = [], []
     for d in dirs:
         f = pd.read_csv(d / "trace_dwell_fits.csv")
-        f["_simdir"] = str(d.parent)          # <folder>/fig23_sim: per-key folders with fcs_<key>.csv.gz
+        f["_simdir"] = str(d.parent)          # <folder>/simulations: per-key folders with fcs_<key>.csv.gz
         fits.append(f)
         dists.append(pd.read_csv(d / "trace_dwell_distributions.csv"))
     return pd.concat(fits, ignore_index=True), pd.concat(dists, ignore_index=True)
@@ -249,8 +249,8 @@ def logmask(v, ref=None):
 
 
 def short_folder(folder):
-    """Results-folder name for titles: the last path component, skipping fig23_sim / dwell_report."""
-    parts = [x for x in str(folder).replace("\\", "/").split("/") if x and x not in ("fig23_sim", "dwell_report")]
+    """Results-folder name for titles: the last path component, skipping simulations / dwell_report."""
+    parts = [x for x in str(folder).replace("\\", "/").split("/") if x and x not in ("simulations", "fig23_sim", "dwell_report")]
     return parts[-1] if parts else str(folder)
 
 

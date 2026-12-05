@@ -1,7 +1,7 @@
 # fig23_trace_dwell.jl -- ON/OFF dwell times of the TRACE fits against their simulations (helper of
 # 31_dwell_report.jl; included, never run on its own). Reads the per-key outputs of 24_simulate_decode.jl
-# (<folder>/fig23_sim/<key>/rows_<key>.csv.gz + meta_<key>.toml) and writes
-# <folder>/fig23_sim/dwell_report/trace_dwell_fits.csv and trace_dwell_distributions.csv.
+# (<folder>/simulations/<key>/rows_<key>.csv.gz + meta_<key>.toml) and writes
+# <folder>/simulations/dwell_report/trace_dwell_fits.csv and trace_dwell_distributions.csv.
 # The metrics are defined in the header of 31_dwell_report.jl.
 #
 # Needs from the including script: csv(x) (CSV cell formatting) and delta_rank(vals).
@@ -83,14 +83,19 @@ function boot_band_hist(counts::AbstractVector{<:Real}; B=TD_BOOT, seed=TD_BOOT_
     (boot_quantiles(P), boot_quantiles(Cc), boot_quantiles(Sv))
 end
 
-"""(simdir, resultdir) of a trace-fit folder: <dir>/fig23_sim, or <dir> itself when it holds per-key output
-folders (<key>/meta_<key>.toml), e.g. a fig23_sim folder or an SG_OUTDIR of 24. `nothing` otherwise."""
+"Simulation subfolder names of 24_simulate_decode.jl: `simulations` (current) and `fig23_sim` (earlier runs)."
+const SIM_SUBDIRS = ("simulations", "fig23_sim")
+
+"""(simdir, resultdir) of a trace-fit folder: <dir>/simulations (or <dir>/fig23_sim), or <dir> itself when it holds per-key output
+folders (<key>/meta_<key>.toml), e.g. a simulations folder or an SG_OUTDIR of 24. `nothing` otherwise."""
 function trace_sim_dirs(dir)
     isdir(dir) || return nothing
-    sim = joinpath(dir, "fig23_sim")
-    isdir(sim) && return (simdir=sim, resultdir=dir)
+    for name in SIM_SUBDIRS
+        sim = joinpath(dir, name)
+        isdir(sim) && return (simdir=sim, resultdir=dir)
+    end
     any(d -> isfile(joinpath(dir, d, "meta_$d.toml")), readdir(dir)) &&
-        return (simdir=dir, resultdir=basename(rstrip(dir, '/')) == "fig23_sim" ? dirname(rstrip(dir, '/')) : "")
+        return (simdir=dir, resultdir=basename(rstrip(dir, '/')) in SIM_SUBDIRS ? dirname(rstrip(dir, '/')) : "")
     return nothing
 end
 
@@ -267,7 +272,7 @@ end
 function trace_dwell_report(folders; quiet=false)
     for F in folders
         dirs = trace_sim_dirs(F.dir)
-        dirs === nothing && (println("$(F.dir): no fig23_sim output of 24_simulate_decode.jl, skipped"); continue)
+        dirs === nothing && (println("$(F.dir): no simulations output of 24_simulate_decode.jl, skipped"); continue)
         keys_ = finished_sim_keys(dirs.simdir)
         isempty(keys_) && (println("$(dirs.simdir): no finished keys (meta_<key>.toml + rows_<key>.csv.gz), skipped"); continue)
         fittable = read_fit_table(dirs.resultdir)

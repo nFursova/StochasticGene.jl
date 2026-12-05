@@ -23,7 +23,7 @@
 #   fig23_counts_<task>.csv       per key: traces, frames, planned numbers and the check results
 #   fig23_cells_<task>.csv        every key's cell map (cell -> trace file, nframes, median, noise)
 #
-# Environment: SG_ROOT, SG_OUTDIR [<RESULTFOLDER>/fig23_sim], SG_TASK [result folder name],
+# Environment: SG_ROOT, SG_OUTDIR [<RESULTFOLDER>/simulations], SG_TASK [result folder name],
 #   SG_ONLY [all keys], SG_STRICT [false], SG_GZIP [true]
 
 include(joinpath(@__DIR__, "fig23_common.jl"))
@@ -40,7 +40,7 @@ function resolve_result_folder(arg::AbstractString)
 end
 const FOLDER = resolve_result_folder(ARGS[1])
 const TASK = envstr("SG_TASK", basename(rstrip(FOLDER, '/')))
-const OUTDIR = abspath(envstr("SG_OUTDIR", joinpath(FOLDER, "fig23_sim")))
+const OUTDIR = abspath(envstr("SG_OUTDIR", joinpath(FOLDER, "simulations")))
 const ONLY = csvlist("SG_ONLY", "")
 const STRICT = envbool("SG_STRICT", false)
 const GZIP = envbool("SG_GZIP", true)

@@ -176,32 +176,37 @@ julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2A
 # -> results/$TASK2A/fig23_fit_table.csv
 
 # 5b. simulate x100 + decode + AUROC + ON/OFF dwell times (+ FCS in the same swarm line): one swarm job per key
+#     FCS settings used by the swarm lines AND by 5c (keep them in one place so both agree):
+export SG_FCS_BOOT=200 SG_FCS_EPS=1e-7      # bootstrap reps; epsilon added to every trace before correlating
 SG_TASK=task2A SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2A --swarm
 # submit the printed line, e.g.
-cd $SG_ROOT/results/$TASK2A/fig23_sim/swarm && swarm -f fig23_sim_task2A.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs
+cd $SG_ROOT/results/$TASK2A/simulations/swarm && swarm -f simulations_task2A.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs
 cd $SG_ROOT
 #   (to run a few keys interactively instead:
 #    SG_TASK=task2A SG_ONLY=3Prime-tr-3301none-gene julia --project=$SG_PROJECT -t 8 $FIG23/24_simulate_decode.jl $TASK2A
-#    Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2A/fig23_sim 200 1e-7 1.6666666666666667 )
+#    Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2A/simulations $SG_FCS_BOOT $SG_FCS_EPS 1.6666666666666667 )
 
-# 5c. FCS for any key whose swarm line did not finish the FCS (skips keys that already have it)
-Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2A/fig23_sim 200 1e-7 1.6666666666666667
+# 5c. OPTIONAL safety net: the swarm lines of 5b already run the FCS. This only fills in keys whose FCS is
+#     missing (swarm line ran out of time / R failed); keys that already have fcs_<key>.csv.gz are skipped,
+#     so it does nothing when 5b finished cleanly. It does NOT redo existing FCS with new settings
+#     (add "overwrite" at the end for that).
+Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2A/simulations $SG_FCS_BOOT $SG_FCS_EPS 1.6666666666666667
 
 # 5d. one long table + summary for Task 2A
 SG_TASK=task2A julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK2A
-# -> results/$TASK2A/fig23_sim/fig23_long_task2A.csv.gz     (one long table, sim + cell columns,
+# -> results/$TASK2A/simulations/fig23_long_task2A.csv.gz     (one long table, sim + cell columns,
 #                                                           individual ON/OFF dwells per cell)
-#    results/$TASK2A/fig23_sim/fig23_summary_task2A.csv     (mean, SD, 2.5/97.5% over the 100 sims,
+#    results/$TASK2A/simulations/fig23_summary_task2A.csv     (mean, SD, 2.5/97.5% over the 100 sims,
 #                                                           experimental value next to it)
-#    results/$TASK2A/fig23_sim/fig23_counts_task2A.csv      (traces / frames vs planned 137 / 145 / 216)
-#    results/$TASK2A/fig23_sim/fig23_cells_task2A.csv       (cell index -> trace file)
+#    results/$TASK2A/simulations/fig23_counts_task2A.csv      (traces / frames vs planned 137 / 145 / 216)
+#    results/$TASK2A/simulations/fig23_cells_task2A.csv       (cell index -> trace file)
 
 # 5e. ON/OFF dwells of the trace fits: decoded experiment vs decoded simulations (needs 5a and 5b)
-julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2A          # folder with fig23_sim/ -> trace-fit analysis
-python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/fig23_sim/dwell_report/report.pdf
+julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2A          # folder with simulations/ -> trace-fit analysis
+python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/simulations/dwell_report/report.pdf
 # -> report_tracefits.pdf: per model ON / OFF dwells (rows 1-2) and autocorrelation of raw intensity, ON and
-#    reporter count, experiment vs simulations (row 3; needs 25_fcs.R done, step 5c); report_tracefits_acf.csv
-# -> results/$TASK2A/fig23_sim/dwell_report/trace_dwell_fits.csv   (per key: LL_ON/OFF of the experimental dwells under
+#    reporter count, experiment vs simulations (row 3; needs the FCS of 5b, or 5c); report_tracefits_acf.csv
+# -> results/$TASK2A/simulations/dwell_report/trace_dwell_fits.csv   (per key: LL_ON/OFF of the experimental dwells under
 #       the pooled simulated pmf, AIC_sim, delta/rank within condition x sample, p_KS / p_LL ON/OFF (Monte-Carlo),
 #       band coverage, KS vs sim truth, trace-fit AIC from fig23_fit_table.csv)
 #    trace_dwell_distributions.csv, report_tracefits.pdf (per dataset: ranking page, then 2 models per page),
@@ -217,22 +222,22 @@ python3 $FIG23/31_dwell_report.py $TASK2A --out $SG_ROOT/results/$TASK2A/fig23_s
 echo "Task 2B folder: $TASK2B"; ls -d $SG_ROOT/results/fig23-task2B-ref*-$SG_TAG
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK2B
 SG_TASK=task2B SG_NSIM=100 SG_FCS_R=$SG_FCS_R julia --project=$SG_PROJECT $FIG23/24_simulate_decode.jl $TASK2B --swarm
-cd $SG_ROOT/results/$TASK2B/fig23_sim/swarm && swarm -f fig23_sim_task2B.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs
+cd $SG_ROOT/results/$TASK2B/simulations/swarm && swarm -f simulations_task2B.swarm -g 16 -t 8 --time 04:00:00 --module julialang,R --logdir logs
 cd $SG_ROOT
-Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2B/fig23_sim 200 1e-7 1.6666666666666667
+Rscript $FIG23/25_fcs.R $SG_FCS_R $SG_ROOT/results/$TASK2B/simulations $SG_FCS_BOOT $SG_FCS_EPS 1.6666666666666667   # optional, as 5c
 SG_TASK=task2B julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK2B
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2B
-python3 $FIG23/31_dwell_report.py $TASK2B --out $SG_ROOT/results/$TASK2B/fig23_sim/dwell_report/report.pdf
+python3 $FIG23/31_dwell_report.py $TASK2B --out $SG_ROOT/results/$TASK2B/simulations/dwell_report/report.pdf
 
 # =================================================================================================
 # STEP 7. Material to review (you select and save the best independent gene / enhancer models)
 # =================================================================================================
 ls -lh $SG_ROOT/results/$TASK1/fig23_fit_table.csv \
-       $SG_ROOT/results/$TASK2A/fig23_fit_table.csv  $SG_ROOT/results/$TASK2A/fig23_sim/fig23_*_task2A.csv* \
-       $SG_ROOT/results/$TASK2B/fig23_fit_table.csv  $SG_ROOT/results/$TASK2B/fig23_sim/fig23_*_task2B.csv* \
-       $SG_ROOT/results/$TASK2A/fig23_sim/dwell_report/ $SG_ROOT/results/$TASK2B/fig23_sim/dwell_report/ \
+       $SG_ROOT/results/$TASK2A/fig23_fit_table.csv  $SG_ROOT/results/$TASK2A/simulations/fig23_*_task2A.csv* \
+       $SG_ROOT/results/$TASK2B/fig23_fit_table.csv  $SG_ROOT/results/$TASK2B/simulations/fig23_*_task2B.csv* \
+       $SG_ROOT/results/$TASK2A/simulations/dwell_report/ $SG_ROOT/results/$TASK2B/simulations/dwell_report/ \
        $SG_ROOT/results/$DWELL_GENE/dwelltime_report/ $SG_ROOT/results/$DWELL_ENH/dwelltime_report/
 # Reading the long table in R:
-#   d <- data.table::fread("results/<task folder>/fig23_sim/fig23_long_task2A.csv.gz")
+#   d <- data.table::fread("results/<task folder>/simulations/fig23_long_task2A.csv.gz")
 #   per-cell OFF CV:  d[statistic == "off_cv"]
 #   individual dwells: d[statistic == "dwell" & observable == "off"]   (add & censored == FALSE for uncensored only)

@@ -12,7 +12,7 @@ Report of the ON/OFF dwell times of the Figure 2/3 fits, in two SEPARATE analyse
     julia --project=$SG_PROJECT 31_dwell_report.jl RESULTFOLDER [RESULTFOLDER ...] [--dwell | --trace]
 
 RESULTFOLDER: a results folder under $SG_ROOT/results (default root /data/Larsonlab/Nadya/StochasticGene) or an
-absolute path. Each folder is analysed as a trace-fit folder (B) when it has a fig23_sim/ subfolder (or is itself an
+absolute path. Each folder is analysed as a trace-fit folder (B) when it has a simulations/ subfolder (or is itself an
 output folder of 24_simulate_decode.jl, i.e. holds <key>/meta_<key>.toml), otherwise as a dwell-time-fit folder (A).
 --trace / --dwell force one analysis for every folder. The two analyses never mix: their outputs, deltas and ranks
 are separate. Plots of both: 31_dwell_report.py.
@@ -80,7 +80,7 @@ convergence_failed names the checks that failed. AIC/WAIC of fits that are not c
 ---------------------------------------------------------------------------------------------------------------
 B. Trace fits (dwells of the decoded experiment vs the decoded simulations, 24_simulate_decode.jl)
 ---------------------------------------------------------------------------------------------------------------
-For every finished key of <RESULTFOLDER>/fig23_sim (<key>/meta_<key>.toml and rows_<key>.csv.gz; joint keys as
+For every finished key of <RESULTFOLDER>/simulations (<key>/meta_<key>.toml and rows_<key>.csv.gz; joint keys as
 their <key>-<sample> folders) the individual dwells (statistic dwell) are streamed from rows_<key>.csv.gz
 (gzip -dc). All dwells are used, censored ones (touching the first or last frame) included, as in the
 pdf/cdf/survival rows of 24 and in the dwell-time histograms (SG_DWELL_INCLUDE_CENSORED=false: uncensored
@@ -113,7 +113,7 @@ traces) dwells of k frames, N = sum_k n_k; m_sk = sim_decoded dwells of k frames
                          inside [2.5%, 97.5%] quantiles over the S' simulations of the per-simulation survival.
   KS_truth               max_k |F_exp(k) - F_truth(k)|, F_truth from the pooled sim_truth dwells (the simulated
                          reporter paths before decoding), for information only.
-Written into <simdir>/dwell_report/ (<simdir> = <RESULTFOLDER>/fig23_sim):
+Written into <simdir>/dwell_report/ (<simdir> = <RESULTFOLDER>/simulations):
   trace_dwell_fits.csv  one row per key:
     folder, task, key, source_key (the fit key; differs for joint keys), condition, sample, joint, dataset, model,
     config, topology, ntraces, nsim, n_params, n_params_source, events_ON_exp, events_OFF_exp, censored_ON_exp,
