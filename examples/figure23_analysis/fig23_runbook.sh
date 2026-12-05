@@ -122,6 +122,10 @@ squeue -u $USER | tail -n +2 | wc -l              # wait until the runs are done
 julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $TASK1
 # converged = max Rhat < 1.1 AND min ESS > 100 AND max |Geweke| < 3 (SG_RHAT_MAX, SG_ESS_MIN, SG_GEWEKE_MAX);
 #   convergence_failed lists the failed checks
+#   kinetic_converged applies the same rule to the kinetic parameters only (G transitions, Initiate,
+#   Rshift, Eject, hidden k_f/k_b, gammas; columns kinetic_max_rhat / kinetic_min_ess / kinetic_max_geweke).
+#   In Task 1 the per-trace noise parameters rarely converge; use kinetic_converged to judge the rates.
+#   noise_max_rhat / noise_min_ess / noise_max_geweke show the noise group on its own.
 # -> results/$TASK1/fig23_fit_table.csv  (AIC and WAIC deltas/ranks within condition x sample; Rhat, ESS,
 #    acceptance; unfinished keys listed). Review before Task 2.
 #    Ordered by AIC (SG_RANK_BY=WAIC to order by WAIC). In Task 1 WAIC is unreliable: StochasticGene
