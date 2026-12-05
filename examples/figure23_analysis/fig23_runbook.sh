@@ -229,18 +229,23 @@ SG_TASK=task2B julia --project=$SG_PROJECT $FIG23/26_collect_long_table.jl $TASK
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $TASK2B
 python3 $FIG23/31_dwell_report.py $TASK2B --out $SG_ROOT/results/$TASK2B/simulations/dwell_report/report.pdf
 
-# 6b. Rates of the same model under different fits (base R, no packages): traces vs dwell times, own noise vs
-#     reference noise. Needs the finished fits only (param-stats / rates files); run any time after them.
-#     --fit LABEL=FOLDER[,FOLDER]  (several folders under one label, e.g. gene + enhancer dwell fits)
-#     --compare A:B                fold change B / A; drop a --fit / --compare whose folder you don't have yet
-Rscript $FIG23/32_compare_rates.R --out $SG_ROOT/results/rate_comparison-$SG_TAG/rate_comparison \
-  --fit traces=$TASK1 --fit dwell=$DWELL_GENE,$DWELL_ENH --fit own_noise=$TASK2A --fit ref_noise=$TASK2B \
-  --compare traces:dwell --compare own_noise:dwell --compare own_noise:ref_noise
-# -> rate_comparison.pdf / .html (per comparison: every model's fold change per rate; model x rate heatmap with the
-#    fold printed where a rate differs; medians A vs B per rate), rate_comparison_comparison.csv (one row per
-#    model x rate: medians, 95% intervals, log2FC, z, status, CI overlap, convergence), rate_comparison_rates.csv.
-#    differs = |z| > 1.96 with z = ln(B/A) / sqrt(sA^2 + sB^2), s from the 95% interval on the log scale.
-#    Kinetic rates only; Rshift / Eject frozen in Task 2A/2B appear as "fixed".
+# 6b. Rates of the same model under different fits (base R, no packages). Two separate analyses; each runs only
+#     when both of its folder sets are given, so run either one alone as soon as its fits are finished:
+#       trace_vs_dwell: --trace <trace-fit folder(s)> --dwell <dwell-fit folder(s)>   (FC = dwell / trace)
+#       own_vs_ref:     --own $TASK2A --ref $TASK2B                                  (FC = reference / own)
+#     comma-separate several folders of one set (the gene and enhancer dwell-fit folders); use $TASK1 or $TASK2A
+#     as the trace fits
+Rscript $FIG23/32_compare_rates.R --outdir $SG_ROOT/results/rate_comparison-$SG_TAG \
+  --trace $TASK1 --dwell $DWELL_GENE,$DWELL_ENH
+Rscript $FIG23/32_compare_rates.R --outdir $SG_ROOT/results/rate_comparison-$SG_TAG \
+  --own $TASK2A --ref $TASK2B
+# -> results/rate_comparison-$SG_TAG/trace_vs_dwell/  and  .../own_vs_ref/ :
+#    <analysis>_<condition>.pdf / .html, one per condition (3Prime_gene, 3Prime_enhancer, 5Prime_gene, ...):
+#      model x rate heatmap, fold change printed in every cell (45 models per page), then posterior medians
+#      A vs B per rate (colour = promoter topology, symbol = reporter configuration)
+#    <analysis>_comparison.csv: per condition x model x rate: medians, 95% intervals, FC, z, status
+#      (differs = |z| > 1.96, z = ln FC / sqrt(sA^2 + sB^2) from the 95% intervals on the log scale), convergence
+#    Kinetic rates only; Rshift / Eject frozen in Task 2A/2B show as fixed (FC of the frozen values).
 
 # =================================================================================================
 # STEP 7. Material to review (you select and save the best independent gene / enhancer models)

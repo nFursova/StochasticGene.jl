@@ -16,7 +16,7 @@ manual decisions are yours: the Task 2B reference, and the final independent gen
 | `26_collect_long_table.jl` | one long table + summary per task | `<folder>/simulations/fig23_long_<task>.csv.gz`, `fig23_summary_<task>.csv` |
 | `30_stage_dwell_expanded.jl` | parallel: ON/OFF dwell-time fits, same models, trace priors | `results/fig23-dwell-model-<cond>-<tag>/` |
 | `31_dwell_report.jl`, `.py` (+ `fig23_trace_dwell.jl`) | dwell-time fits: fits vs observed ON/OFF histograms, AIC / WAIC, KS, Rhat, posterior-median rates in trace-fit order (`rates.csv`; curves and KS also at the median rates, AIC at the ML rates); trace fits (folders with `simulations/`): decoded experimental vs decoded simulated ON/OFF dwells, AIC_sim, Monte-Carlo p_KS / p_LL, band coverage; autocorrelation (from 25_fcs.R) of raw intensity, ON and reporter count, experiment vs simulations, with ACF coverage. Separate PDFs `<out>_dwellfits.pdf`, `<out>_tracefits.pdf` | `<folder>/dwelltime_report/`; `<folder>/simulations/dwell_report/` |
-| `32_compare_rates.R` | kinetic rates of the same model under two fits (traces vs dwell times, own vs reference noise): fold change B / A per model and rate, \|z\| > 1.96 = differs (posterior medians and 95% intervals, log scale); base R | `--out` prefix: `.pdf`, `.html`, `_comparison.csv`, `_rates.csv` |
+| `32_compare_rates.R` | kinetic rates of the same model under two fits, two separate analyses: `--trace`/`--dwell` (trace vs dwell-time fits) and `--own`/`--ref` (Task 2A vs 2B); each runs when both its folder sets are given. Per condition: model × rate heatmap with the fold change in every cell, and posterior medians A vs B per rate; base R | `<outdir>/<analysis>/<analysis>_<condition>.pdf`, `.html`, `<analysis>_comparison.csv` |
 
 ## Models
 
