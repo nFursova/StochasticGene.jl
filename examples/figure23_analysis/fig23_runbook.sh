@@ -141,12 +141,17 @@ cd $SG_ROOT
 # =================================================================================================
 # STEP 4. Task 2B -- refit with YOUR reference's frozen noise, Rshift, Eject (after reviewing STEP 2)
 # =================================================================================================
-# Choose the reference yourself. Either one model name used for every dataset:
-export SG_REF_MODEL=3401none                        # <-- YOUR CHOICE
-export SG_REF_FOLDER=$TASK1                         # folder holding the reference fit (e.g. $TASK1 or $TASK2A)
-export TASK2B=fig23-task2B-ref$SG_REF_MODEL-$SG_TAG  # one folder per reference: never mix two references
+# Choose the reference yourself. Recommended: a promoter ARCHITECTURE, used PER REPORTER CONFIGURATION, so
+# the frozen noise (per-reporter intensity), Rshift and Eject always come from a fit with the same R and
+# insertstep as the candidate (3none: 2301gior, 3301cyc ... <- 3301none; 2504none, 3504hIni ... <- 3504none):
+export SG_REF_ARCH=3none                            # <-- YOUR CHOICE: <G><topology>, e.g. 3none, 2none, 3cyc
+export SG_REF_FOLDER=$TASK1                         # folder holding the reference fits (e.g. $TASK1 or $TASK2A)
+export TASK2B=fig23-task2B-refarch$SG_REF_ARCH-$SG_TAG   # one folder per reference: never mix two references
+# Alternative: ONE model for every configuration (candidates with another R / insertstep then get noise,
+# Rshift and Eject fitted for a different number of reporters):
+#   export SG_REF_MODEL=3501none; export TASK2B=fig23-task2B-ref$SG_REF_MODEL-$SG_TAG   (and unset SG_REF_ARCH)
 echo "export TASK2B=$TASK2B" >> $SG_ROOT/fig23_env.sh # remembered for STEP 6 and later sessions (last one wins)
-# or explicit keys per dataset (these win over SG_REF_MODEL), e.g.
+# or explicit keys per dataset (these win over SG_REF_ARCH / SG_REF_MODEL), e.g.
 #   export SG_REF_KEY_GENE_3PRIME=3Prime-tr-3401none-gene
 #   export SG_REF_KEY_GENE_5PRIME=5Prime-tr-3401none-gene
 #   export SG_REF_KEY_ENHANCER_3PRIME=3Prime-tr-3403none-enhancer
@@ -157,7 +162,7 @@ cd $SG_ROOT/swarm-$TASK2B-enhancer && swarm -f fit.swarm -g 32 -t 18 --time 27:0
 cd $SG_ROOT
 # provenance (reference key/folder, R of reference vs candidate, frozen values):
 #   results/$TASK2B/fig23_task2B_provenance.csv
-unset SG_REF_MODEL SG_REF_FOLDER SG_REF_KEY_GENE_3PRIME SG_REF_KEY_GENE_5PRIME SG_REF_KEY_ENHANCER_3PRIME SG_REF_KEY_ENHANCER_5PRIME
+unset SG_REF_ARCH SG_REF_MODEL SG_REF_FOLDER SG_REF_KEY_GENE_3PRIME SG_REF_KEY_GENE_5PRIME SG_REF_KEY_ENHANCER_3PRIME SG_REF_KEY_ENHANCER_5PRIME
 
 # =================================================================================================
 # STEP 5. Task 3 for Task 2A (repeat STEP 6 for Task 2B; the two are never mixed)

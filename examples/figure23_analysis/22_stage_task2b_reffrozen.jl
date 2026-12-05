@@ -1,10 +1,19 @@
 # Task 2B: second-round fits, every candidate model frozen at ONE REFERENCE fit chosen by the user.
 #
-# The reference is never chosen automatically. Give either
-#   SG_REF_MODEL=<model name>           (e.g. 3401none): for every sample/condition being staged the
-#                                       reference is <sample>-tr-<model>-<condition> in SG_REF_FOLDER
-#                                       (joint candidates: <s1>-<s2>-trs-<model>-<condition>)
-# or explicit keys per dataset (these win over SG_REF_MODEL):
+# The reference is never chosen automatically. Give ONE of
+#   SG_REF_ARCH=<G><topology>           (e.g. 3none = 3-state linear): reference PER REPORTER CONFIGURATION.
+#                                       Every candidate is frozen at the fit of that promoter architecture with
+#                                       the candidate's OWN R, S, insertstep: candidates 2301gior, 3301cyc, ...
+#                                       <- 3301none; 2504none, 3504hIni, ... <- 3504none. The noise (per-reporter
+#                                       intensity), Rshift and Eject then always come from a fit with the same
+#                                       reporter configuration, so promoter architectures are compared with a
+#                                       common measurement model WITHIN each configuration.
+#   SG_REF_MODEL=<model name>           (e.g. 3401none): ONE reference for every configuration; for every
+#                                       sample/condition the reference is <sample>-tr-<model>-<condition> in
+#                                       SG_REF_FOLDER (joint candidates: <s1>-<s2>-trs-<model>-<condition>).
+#                                       Candidates with another R or insertstep get noise / Rshift / Eject
+#                                       fitted for a different number of reporters (see R_note).
+# or explicit keys per dataset (these win over SG_REF_ARCH / SG_REF_MODEL):
 #   SG_REF_KEY_<CONDITION>_<SAMPLE>     e.g. SG_REF_KEY_GENE_3PRIME=3Prime-tr-3401none-gene
 #   SG_REF_KEY_<CONDITION>_JOINT        e.g. SG_REF_KEY_GENE_JOINT=3Prime-5Prime-trs-3401none-gene
 # Datasets without a reference are not staged (listed under "skipped"). Without any reference the script
@@ -33,8 +42,9 @@
 #   julia --project="$SG_PROJECT" 22_stage_task2b_reffrozen.jl
 #
 # Environment (defaults): SG_ROOT, SG_PROJECT=/data/$USER/sg201, SG_FROM (required),
-#   SG_REF_FOLDER=SG_FROM (results folder of the reference fits), SG_REF_MODEL / SG_REF_KEY_*,
-#   SG_INTO=fig23-task2B-<SG_TAG>-ref<model or "keys"> if SG_TAG is set, else <SG_FROM>-task2B-ref<model or "keys">
+#   SG_REF_FOLDER=SG_FROM (results folder of the reference fits), SG_REF_ARCH / SG_REF_MODEL / SG_REF_KEY_*,
+#   SG_INTO=fig23-task2B-<SG_TAG>-ref<model, arch<G><topology> or "keys"> if SG_TAG is set, else
+#   <SG_FROM>-task2B-ref<...>
 #   SG_RATETYPE=median, SG_MAXTIME=86400, SG_NCHAINS=16, SG_PROPCV=0.05,
 #   SG_ONLY (comma list of key substrings), SG_CONDITIONS=gene,enhancer (filter)
 
@@ -45,14 +55,23 @@ const FROM = String(strip(envstr("SG_FROM", "")))
 isempty(FROM) && error("SG_FROM (folder with the candidate Task-1 fits) must be set")
 const REF_FOLDER = String(strip(envstr("SG_REF_FOLDER", FROM)))
 const REF_MODEL = String(strip(envstr("SG_REF_MODEL", "")))
+const REF_ARCH = String(strip(envstr("SG_REF_ARCH", "")))
 const REF_KEYS = Dict(k => String(strip(v)) for (k, v) in ENV if startswith(k, "SG_REF_KEY_") && !isempty(strip(v)))
-isempty(REF_MODEL) && isempty(REF_KEYS) && error("""
+isempty(REF_MODEL) && isempty(REF_ARCH) && isempty(REF_KEYS) && error("""
     no reference given. Task 2B needs a reference chosen by you:
-      SG_REF_MODEL=<model, e.g. 3401none>   or   SG_REF_KEY_<CONDITION>_<SAMPLE>=<key> (e.g. SG_REF_KEY_GENE_3PRIME)""")
+      SG_REF_ARCH=<G><topology, e.g. 3none> (per reporter configuration)   or   SG_REF_MODEL=<model, e.g. 3401none>
+      or SG_REF_KEY_<CONDITION>_<SAMPLE>=<key> (e.g. SG_REF_KEY_GENE_3PRIME)""")
+!isempty(REF_MODEL) && !isempty(REF_ARCH) && error("set SG_REF_ARCH or SG_REF_MODEL, not both")
 isempty(REF_MODEL) || model_spec(REF_MODEL)   # validates the name
+const ARCH_MATCH = isempty(REF_ARCH) ? nothing : match(r"^([23])([A-Za-z][A-Za-z0-9]*)$", REF_ARCH)
+isempty(REF_ARCH) || ARCH_MATCH !== nothing ||
+    error("SG_REF_ARCH must be <G><topology>, e.g. 3none, 2none, 3cyc, 3kp, 2gior, 3hR12; got $REF_ARCH")
+"Reference model of SG_REF_ARCH at the reporter configuration of candidate model m (e.g. 3none + 2504gior -> 3504none)."
+arch_model(m) = ARCH_MATCH[1] * "$(m.R)$(m.S)$(m.insertstep)" * ARCH_MATCH[2]
+isempty(REF_ARCH) || model_spec(arch_model((R=3, S=0, insertstep=1)))   # validates G + topology
 # [review fix] the SG_TAG default also names the reference, so two references never share a folder by default
 const INTO = String(strip(envstr("SG_INTO", (haskey(ENV, "SG_TAG") ? "fig23-task2B-$(ENV["SG_TAG"])" : FROM * "-task2B") *
-                                     "-ref" * (isempty(REF_MODEL) ? "keys" : REF_MODEL))))
+                                     "-ref" * (!isempty(REF_MODEL) ? REF_MODEL : !isempty(REF_ARCH) ? "arch" * REF_ARCH : "keys"))))
 INTO in (FROM, REF_FOLDER) && error("SG_INTO must differ from SG_FROM and SG_REF_FOLDER")
 const MAXTIME = envfloat("SG_MAXTIME", 86400.0)
 const NCHAINS = envint("SG_NCHAINS", 16)
@@ -68,11 +87,13 @@ isdir(REFDIR) || error("reference results folder not found: $REFDIR")
 function reference_key(pk)
     envname = "SG_REF_KEY_" * uppercase(pk.cond) * "_" * (pk.joint ? "JOINT" : uppercase(pk.sample))
     haskey(REF_KEYS, envname) && return (REF_KEYS[envname], envname)
-    isempty(REF_MODEL) && return nothing
-    # [review fix] there are no joint (shared-parameter) fits of hidden-unit models, so SG_REF_MODEL=<hidden model>
+    isempty(REF_MODEL) && isempty(REF_ARCH) && return nothing
+    refmodel = isempty(REF_MODEL) ? arch_model(model_spec(pk.model)) : REF_MODEL
+    # [review fix] there are no joint (shared-parameter) fits of hidden-unit models, so a hidden-unit reference
     # has no reference for joint candidates: skip them (listed) instead of stopping the whole staging
-    pk.joint && model_spec(REF_MODEL).hidden && return nothing
-    return ((pk.joint ? "$(pk.sample)-trs-" : "$(pk.sample)-tr-") * "$(REF_MODEL)-$(pk.cond)", "SG_REF_MODEL")
+    pk.joint && model_spec(refmodel).hidden && return nothing
+    return ((pk.joint ? "$(pk.sample)-trs-" : "$(pk.sample)-tr-") * "$(refmodel)-$(pk.cond)",
+            isempty(REF_MODEL) ? "SG_REF_ARCH=$REF_ARCH" : "SG_REF_MODEL")
 end
 
 const REF_CACHE = Dict{String,Any}()
@@ -107,8 +128,8 @@ for run in runs
     pk.cond in COND_FILTER || continue
     rk = reference_key(pk)
     rk === nothing && (push!(skipped, "$key (no reference given for $(pk.sample) $(pk.cond)" *
-                             (pk.joint && !isempty(REF_MODEL) && model_spec(REF_MODEL).hidden ?
-                              "; $REF_MODEL has a hidden unit and no joint fit, set SG_REF_KEY_$(uppercase(pk.cond))_JOINT)" : ")")); continue)
+                             (pk.joint && (!isempty(REF_MODEL) || !isempty(REF_ARCH)) ?
+                              "; the reference has a hidden unit and no joint fit, set SG_REF_KEY_$(uppercase(pk.cond))_JOINT)" : ")")); continue)
     refkey, refsrc = rk
     check_into(DESTDIR, [key])
     ref = load_reference(refkey, pk)

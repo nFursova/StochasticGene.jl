@@ -9,7 +9,7 @@ manual decisions are yours: the Task 2B reference, and the final independent gen
 | `fig23_common.jl` | shared: model set, priors (copied from `12_stage_trace_separate_noise.jl`) | |
 | `20_stage_task1_traces.jl` | Task 1: kinetic rates + per-trace noise, Rshift tied | `results/fig23-task1-<tag>/` |
 | `21_stage_task2a_ownfrozen.jl` | Task 2A: each model's own noise, Rshift, Eject frozen; G, Initiate, hidden refit | `results/fig23-task2A-<tag>/`, `fig23_task2A_provenance.csv` |
-| `22_stage_task2b_reffrozen.jl` | Task 2B: your reference's noise, Rshift, Eject frozen; G, Initiate, hidden refit | `results/fig23-task2B-ref<model>-<tag>/`, `fig23_task2B_provenance.csv` |
+| `22_stage_task2b_reffrozen.jl` | Task 2B: your reference's noise, Rshift, Eject frozen (one architecture per reporter configuration, `SG_REF_ARCH`, or one model, `SG_REF_MODEL`); G, Initiate, hidden refit | `results/fig23-task2B-ref<model>-<tag>/`, `fig23_task2B_provenance.csv` |
 | `23_fit_table.jl` | fit / convergence statistics, AIC and WAIC within each dataset; `converged` = max Rhat < 1.1, min ESS > 100 and max \|Geweke\| < 3 (`convergence_failed` names the failed checks) | `<folder>/fig23_fit_table.csv` |
 | `24_simulate_decode.jl` | 100 simulations matched to the data, decoding, AUROC, ON/OFF dwells | `<folder>/fig23_sim/<key>/` |
 | `25_fcs.R` | FCS with your `fcs_multitau_xcor_final.R`, as `0_experimental.R` | `<folder>/fig23_sim/<key>/fcs_<key>.csv.gz` |
