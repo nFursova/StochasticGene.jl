@@ -304,9 +304,9 @@ def curve(d, col, kind):
 # ------------------------------------------------------------------------------------------------
 # architecture = G + promoter topology (2none, 3kp, 3hIni, ...), reporter configuration = R S insertstep (301, ...),
 # both from the model name <G><R><S><insertstep><topology>.
-ARCH_ORDER = ["2none", "2gior", "3none", "3cyc", "3kp", "3hR12", "3hR23", "3hIni", "3hR12R23", "3hR12R23Ini"]
+ARCH_ORDER = ["2none", "2gior", "2hIni", "2hR12Ini", "3none", "3cyc", "3kp", "3hR12", "3hR23", "3hIni", "3hR12R23", "3hR12R23Ini"]
 CONFIG_ORDER = ["301", "302", "303", "401", "403", "404", "501", "504", "505"]
-PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
+PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf", "#393b79", "#637939"]
 KIND_NAME = {"pdf": "PDF", "cdf": "CDF", "survival": "survival"}
 
 

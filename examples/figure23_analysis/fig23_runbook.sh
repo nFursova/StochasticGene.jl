@@ -75,7 +75,7 @@ julia --project=$SG_PROJECT -e '
 ls $SG_ROOT/$SG_DWELL_ROOT/model/
 
 # =================================================================================================
-# STEP 1. Task 1 -- initial trace fits (90 models x 3Prime/5Prime x gene/enhancer = 360 runs, 12 h)
+# STEP 1. Task 1 -- initial trace fits (108 models x 3Prime/5Prime x gene/enhancer = 432 runs, 12 h)
 # =================================================================================================
 # Separate 3Prime / 5Prime fits, per-trace noise means, per-sample noise SDs, Rshift tied, script-12 priors.
 # Optional dry run on a few models first:  SG_RESULTFOLDER=$TASK1-test SG_MODELS=3301none,3301hIni,2301gior ...
@@ -93,7 +93,7 @@ cd $SG_ROOT
 # =================================================================================================
 # PARALLEL. ON/OFF dwell-time fits of the same models (start together with STEP 1; independent)
 # =================================================================================================
-# Trace priors (fig23_common.jl), Rshift tied, both ON and OFF, 90 models x 3Prime/5Prime per condition.
+# Trace priors (fig23_common.jl), Rshift tied, both ON and OFF, 108 models x 3Prime/5Prime per condition.
 # SG_MAXTIME = sampling time per fit in seconds (86400 = 24 h; default 43200 = 12 h). The printed swarm lines
 # get --time = maxtime + 2 h.
 SG_MAXTIME=86400 SG_SOURCES=model SG_DATACONDS=gene,enhancer julia --project=$SG_PROJECT $FIG23/30_stage_dwell_expanded.jl
@@ -101,6 +101,13 @@ cd $SG_ROOT/swarm-$DWELL_GENE && swarm -f fit.swarm -g 32 -t 18 --time 26:00:00 
 cd $SG_ROOT/swarm-$DWELL_ENH  && swarm -f fit.swarm -g 32 -t 18 --time 26:00:00 --module julialang --logdir logs
 cd $SG_ROOT
 # (the folders are fig23-dwell-model-<cond>-$SG_TAG; check the printed names match $DWELL_GENE / $DWELL_ENH)
+# Add only the 2-state hidden models 2hIni / 2hR12Ini (18 per sample) to EXISTING dwell folders: give the tag of
+# those folders (fig23-dwell-model-<cond>-<tag>) and the full model names. Only these keys are written; the other
+# fits in the folders are not touched. fit.swarm is rewritten with the 18 x samples new runs only.
+#   NEW2H=$(for c in 301 401 501 302 403 504 303 404 505; do printf "2${c}hIni,2${c}hR12Ini,"; done); NEW2H=${NEW2H%,}
+#   SG_TAG=<tag of $DWELL_GENE / $DWELL_ENH> SG_MODELS=$NEW2H SG_MAXTIME=86400 SG_SOURCES=model SG_DATACONDS=gene,enhancer \
+#     julia --project=$SG_PROJECT $FIG23/30_stage_dwell_expanded.jl
+#   then the same two swarm lines as above
 
 # after the dwell-time runs: fit table from the measures files (AIC, WAIC, Rhat, ESS, Geweke, acceptance, converged,
 # same columns as the trace fits; no noise parameters, so kinetic_* = overall and noise_* empty)

@@ -21,16 +21,27 @@ manual decisions are yours: the Task 2B reference, and the final independent gen
 ## Models
 
 There are 9 reporter configurations (R, S, insertstep): 301 401 501 302 403 504 303 404 505, with no splicing. Each
-configuration has 10 models:
+configuration has 12 models:
 
-- **2-state:** `none` (linear) and `gior` (existing Giorgetti-style hidden unit on R12).
+- **2-state:** `none` (linear), `gior` (existing Giorgetti-style hidden unit on R12), `hIni`
+  (hidden unit on Initiate), and `hR12Ini` (the same hidden unit on R12 and Initiate, with separate gammas).
 - **3-state:** `none`, `cyc`, `kp`, and hidden-unit models `hR12`, `hR23`, `hIni`, `hR12R23`, `hR12R23Ini`.
 
 R12 and R23 are promoter transitions; Ini is Initiate. A hidden unit is a 2-state regime. In its high
 state it multiplies each targeted rate by (1 + gamma), with one gamma per target (`:activate`).
 
-The trace fits and the dwell-time fits have the same model names, the same 90 models per dataset, and the
+For example, `2301hIni` regulates Initiate and `2301hR12Ini` regulates R12 and Initiate.
+In the latter, the high hidden state multiplies R12 by `(1 + gamma_R12)` and Initiate by
+`(1 + gamma_Ini)`. Both gammas are fitted independently with the existing gamma priors.
+The new variants need initial fits before they can be continued from their own fitted medians.
+Use full names in `SG_MODELS` to select only the new two-state variants; the `hIni` topology
+filter selects both two-state and three-state models.
+
+The trace fits and the dwell-time fits have the same model names, the same 108 models per dataset, and the
 same priors.
+
+Check the target rates, separate fitted gammas and model counts without running fits:
+`julia --project="$SG_PROJECT" "$FIG23/check_hidden_models.jl"`.
 
 ## Long table (one per task)
 

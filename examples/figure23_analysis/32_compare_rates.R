@@ -222,7 +222,7 @@ alpha <- function(col, a) {                    # vectorised over col and a
   rgb(m[1, ], m[2, ], m[3, ], rep_len(a, n))
 }
 topology <- function(models) paste0(substr(models, 1, 1), sub("^[23][0-9]{3}", "", models))
-TOP_ORDER <- c("2none", "2gior", "3none", "3cyc", "3kp", "3hR12", "3hR23", "3hIni", "3hR12R23", "3hR12R23Ini")
+TOP_ORDER <- c("2none", "2gior", "2hIni", "2hR12Ini", "3none", "3cyc", "3kp", "3hR12", "3hR23", "3hIni", "3hR12R23", "3hR12R23Ini")
 model_order <- function(models) {
   top <- topology(models); cfg <- substr(models, 2, 4)
   models[order(factor(top, levels = unique(c(TOP_ORDER, sort(unique(top))))), cfg)]
@@ -259,7 +259,7 @@ draw_scatter <- function(d, title) {
   rl <- rate_levels(d$rate); nr <- length(rl)
   nc <- min(4, nr); par(mfrow = c(ceiling(nr / nc), nc), mar = c(3.6, 3.8, 2.2, 0.8), oma = c(4, 0, 3.2, 0), mgp = c(2.2, 0.6, 0))
   tops <- unique(c(intersect(TOP_ORDER, topology(d$model)), sort(setdiff(topology(d$model), TOP_ORDER))))
-  base <- c("#4E79A7", "#F28E2B", "#E15759", "#76B7B2", "#59A14F", "#EDC948", "#B07AA1", "#FF9DA7", "#9C755F", "#17BECF")
+  base <- c("#4E79A7", "#F28E2B", "#E15759", "#76B7B2", "#59A14F", "#EDC948", "#B07AA1", "#FF9DA7", "#9C755F", "#17BECF", "#393B79", "#637939")
   tcol <- setNames(if (length(tops) <= length(base)) base[seq_along(tops)] else hcl.colors(length(tops), "Dark 3"), tops)
   cfgs <- sort(unique(substr(d$model, 2, 4)))
   ia <- if (length(unique(d$model)) > 30) 0.12 else 0.25      # fainter intervals when many models

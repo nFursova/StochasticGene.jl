@@ -4,7 +4,7 @@
 # writes anything. Every prior value, noise prior, tie and hierarchy setting is copied from the
 # working trace staging script 12_stage_trace_separate_noise.jl (and its gene wrapper); the only
 # additions are the expanded model list (reporter configurations x topologies) and the hidden-unit
-# targets of the 3-state models, which reuse the existing 2-state "gior" (Giorgetti-style)
+# targets of the hidden-unit models, which reuse the existing 2-state "gior" (Giorgetti-style)
 # construction unchanged: a hidden 2-state regime unit whose high state multiplies the targeted
 # rate(s) of the promoter by (1 + gamma), gamma > 0 (:activate).
 #
@@ -16,9 +16,10 @@
 #       cyc         G=3: linear + 3<->1 (fully reversible cycle)
 #       kp          G=3: 1<->2, 2->3, 3->1 (kinetic proofreading)
 #       gior        G=2: hidden regime unit -> R12           (existing Giorgetti-style model)
+#       hIni        G=2 or 3 linear: hidden regime unit -> Initiate
+#       hR12Ini     G=2: hidden regime unit -> R12 and Initiate (one gamma per target)
 #       hR12        G=3 linear: hidden regime unit -> R12
 #       hR23        G=3 linear: hidden regime unit -> R23
-#       hIni        G=3 linear: hidden regime unit -> Initiate
 #       hR12R23     G=3 linear: hidden regime unit -> R12 and R23   (one gamma per target)
 #       hR12R23Ini  G=3 linear: hidden regime unit -> R12, R23 and Initiate
 #   R12 / R23 are PROMOTER transitions (G state 1->2, 2->3), never Rshift.
@@ -98,20 +99,21 @@ const TRANSITIONS = Dict(
     (3, "kp") => ([1, 2], [2, 1], [2, 3], [3, 1]),
 )
 
-# Hidden-unit topologies: promoter G, promoter transitions, targeted rates (names).
+# Hidden-unit topologies: allowed promoter G (an integer or tuple), promoter transitions, targets.
 # Target names resolve to rate indices of unit 1: R12 = transition [1,2], R23 = transition [2,3],
 # Ini = Initiate (index ntransitions + 1).
 const HIDDEN_TOPOLOGIES = Dict(
     "gior" => (G=2, base="none", targets=["R12"]),
     "hR12" => (G=3, base="none", targets=["R12"]),
     "hR23" => (G=3, base="none", targets=["R23"]),
-    "hIni" => (G=3, base="none", targets=["Ini"]),
+    "hIni" => (G=(2, 3), base="none", targets=["Ini"]),
+    "hR12Ini" => (G=2, base="none", targets=["R12", "Ini"]),
     "hR12R23" => (G=3, base="none", targets=["R12", "R23"]),
     "hR12R23Ini" => (G=3, base="none", targets=["R12", "R23", "Ini"]),
 )
 
 # Topologies per promoter G, in the order models are listed
-const TOPOLOGIES_G2 = ["none", "gior"]
+const TOPOLOGIES_G2 = ["none", "gior", "hIni", "hR12Ini"]
 const TOPOLOGIES_G3 = ["none", "cyc", "kp", "hR12", "hR23", "hIni", "hR12R23", "hR12R23Ini"]
 const ALL_TOPOLOGIES = vcat(TOPOLOGIES_G2, TOPOLOGIES_G3)
 
@@ -139,7 +141,8 @@ function model_spec(name::AbstractString)
     1 <= I <= R || error("$name: insertstep must be in 1:R")
     if haskey(HIDDEN_TOPOLOGIES, topo)
         h = HIDDEN_TOPOLOGIES[topo]
-        G == h.G || error("$name: topology $topo needs G=$(h.G)")
+        allowed_G = h.G isa Integer ? (h.G,) : h.G
+        G in allowed_G || error("$name: topology $topo needs G in $allowed_G")
         tr = TRANSITIONS[(G, h.base)]
         targets = copy(h.targets)
         return (name=String(name), G=G, R=R, S=S, insertstep=I, topology=topo, transitions=tr,

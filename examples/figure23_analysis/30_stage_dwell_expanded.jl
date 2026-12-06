@@ -8,10 +8,12 @@
 # Models: 9 reporter configurations (R S insertstep) 301 401 501 302 403 504 303 404 505, each as
 #   2RSInone        2-state linear
 #   2RSIgior        2-state + hidden regime unit -> R12 (the existing dwell gior)
+#   2RSIhIni        2-state + hidden regime unit -> Initiate
+#   2RSIhR12Ini     2-state + hidden regime unit -> R12 and Initiate (separate gammas)
 #   3RSInone/cyc/kp 3-state linear, cyclic, kinetic proofreading
 #   3RSIhR12, 3RSIhR23, 3RSIhIni, 3RSIhR12R23, 3RSIhR12R23Ini
 #                   3-state linear + hidden regime unit -> the named promoter rate(s)
-#   = 10 x 9 = 90 models per data unit. No splicing.
+#   = 12 x 9 = 108 models per data unit. No splicing.
 #   R12 / R23 = promoter transitions [1,2] / [2,3]; Ini = Initiate (index ntransitions + 1).
 #
 # Hidden-unit models use the EXISTING dwell gior layout (not the trace layout, where the promoter
@@ -48,7 +50,7 @@
 #   SG_ROOT=/data/Larsonlab/Nadya/StochasticGene  SG_PROJECT=/data/$USER/sg201
 #   SG_DWELL_ROOT=dwelltimes  SG_SOURCES=model  SG_DATACONDS=gene,enhancer
 #   SG_SAMPLES_LIST=3Prime,5Prime  SG_TAG=<date>-12h  SG_DTTYPE=ON,OFF
-#   SG_MODELS (full names, overrides the filters)  SG_CONFIGS=301,...,505  SG_TOPOLOGIES=(all 10)
+#   SG_MODELS (full names, overrides the filters)  SG_CONFIGS=301,...,505  SG_TOPOLOGIES=(all 12 architectures)
 #   SG_MAXTIME=43200  SG_SAMPLESTEPS=10^12  SG_SAMPLE_STRIDE=1000  SG_NCHAINS=16  SG_PROPCV=0.02
 #   SG_WRITESAMPLES=true  SG_MEM_GB=32  SG_WALL_PAD_HOURS=2
 #   SG_DWELL_PRIORS=trace  SG_TIE_RSHIFT=true  SG_GIOR_PATCH=true  SG_WORKER_GUARD=true

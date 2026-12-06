@@ -12,7 +12,7 @@
 #   kinetics    one value per sample: G transitions, Initiate, Rshift_1, Eject
 #   ties        all Rshift rates equal (Rshift_1 fitted, the others tied to it); Eject separate
 #   decay       not fitted
-#   hidden-unit models (gior, hR12, hR23, hIni, hR12R23, hR12R23Ini): promoter = unit 1 (observed),
+#   hidden-unit models (gior, hR12, hR23, hIni, hR12Ini, hR12R23, hR12R23Ini): promoter = unit 1 (observed),
 #               hidden 2-state regime = unit 2 (G=2, R=0, rates k_f, k_b); while the regime is in its
 #               high state each targeted promoter rate is multiplied by (1 + gamma), gamma > 0, one
 #               gamma per target. Fitted as tracejoint with only unit 1 observed, with the explicit
@@ -23,8 +23,8 @@
 # sample). Only models WITHOUT a hidden unit: there is no shared-parameter path for coupled models.
 #
 # Models: fig23_common.jl model_list(): 9 reporter configurations (R S insertstep)
-#   301 401 501 302 403 504 303 404 505  x  2-state (none, gior) + 3-state (none, cyc, kp, hR12, hR23,
-#   hIni, hR12R23, hR12R23Ini) = 90 models per sample per condition. No splicing.
+#   301 401 501 302 403 504 303 404 505 x 2-state (none, gior, hIni, hR12Ini) + 3-state
+#   (none, cyc, kp, hR12, hR23, hIni, hR12R23, hR12R23Ini) = 108 models per sample per condition. No splicing.
 #   SG_MODELS (full names, e.g. 3301none,3403hR12) overrides; SG_CONFIGS and SG_TOPOLOGIES filter.
 #
 # Output: one results folder for the whole task (keys <sample>-tr-<model>-<condition>, joint keys
