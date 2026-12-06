@@ -1,13 +1,14 @@
-# Task 3 (steps 1-2): fit table of finished trace fits, one table per results folder.
+# Task 3 (steps 1-2): fit table of finished trace fits and dwell-time fits, one table per results folder.
 #
 #   julia --project="$SG_PROJECT" 23_fit_table.jl RESULTFOLDER [RESULTFOLDER...]
 #
 # RESULTFOLDER is a folder name under $SG_ROOT/results (e.g. fig23-task1-<tag>) or a path. For every
 # info_<key>.toml of a Task-1/2A/2B trace key (<sample>-tr-<model>-<condition>, joint
-# <s1>-<s2>-trs-<model>-<condition>) the script reads measures_<key>.txt and rates_<key>.txt and writes
+# <s1>-<s2>-trs-<model>-<condition>) and of a dwell-time key (<sample>-dt-<model>-<condition>, from
+# 30_fit_dwelltimes.jl) the script reads measures_<key>.txt and rates_<key>.txt and writes
 # <resultfolder>/fig23_fit_table.csv with one row per key:
-#   folder, task, key, status, condition, sample, joint, model, config, topology, G, R, S, insertstep,
-#   hidden_targets, ntraces, n_params, llml, WAIC, WAIC_se, AIC,
+#   folder, task ("dwell" for dwell-time fits), data (trace or dwell), key, status, condition, sample, joint, model, config, topology, G, R, S, insertstep,
+#   hidden_targets, ntraces (empty for dwell fits), n_obs (measures row 1 column 3), n_params, llml, WAIC, WAIC_se, AIC,
 #   delta_WAIC, rank_WAIC, delta_AIC, rank_AIC          (within the dataset = condition x sample of this
 #                                                         folder; joint fits are their own dataset)
 #   max_rhat, min_ess, acceptance, max_geweke, max_mcse,
@@ -21,6 +22,11 @@
 #     overall values,
 #   noise_max_rhat, noise_min_ess, noise_max_geweke (group noise_parameters; NaN when nothing noise is fitted),
 #   median Rshift_1, Eject, Initiate (population values), hidden k_f, k_b, gammas, ref_key (Task 2B)
+# Dwell-time fits are read the same way (measures AIC, WAIC, Rhat, ESS, Geweke, acceptance) but have no noise
+# parameters: all their parameters are kinetic, so kinetic_* = the overall values and the noise_* columns are empty.
+# Their deltas/ranks are within (dwell, condition, sample), never mixed with trace fits. In hidden-unit dwell fits
+# the gene is unit 2 (Rshift2_1, Eject2, Initiate2) and the hidden regime unit 1 (k_f = Rate1_12, k_b = Rate1_21);
+# the table reports them under the same column names as the trace fits.
 # measures_<key>.txt (src/io.jl write_measures): row 1 = llml, normalized ll, n_obs, n_params, mean ll,
 # std ll, 3 ll quantiles, WAIC, WAIC SE, AIC; row 3 = accepted, total; rows 9-12 = max Rhat, min ESS,
 # max |Geweke|, max MCSE. WAIC and AIC are on the deviance scale (lower is better).
@@ -107,8 +113,19 @@ function ranks(vals)
     out
 end
 
-const COLUMNS = ["folder", "task", "key", "status", "condition", "sample", "joint", "model", "config", "topology", "G", "R", "S",
-                 "insertstep", "hidden_targets", "ntraces", "n_params", "llml", "WAIC", "WAIC_se", "AIC", "delta_WAIC",
+"Dwell-time fit key <sample>-dt-<model>-<condition> (fit by 30_fit_dwelltimes.jl), else nothing."
+const KEY_DWELL = r"^(?<sample>.+)-dt-(?<model>\d{4}[A-Za-z0-9]+)-(?<cond>[^-]+)$"
+function parse_dwell_key(key::AbstractString)
+    m = match(KEY_DWELL, key)
+    m === nothing && return nothing
+    return (joint=false, sample=String(m[:sample]), model=String(m[:model]), cond=String(m[:cond]))
+end
+
+"Value of the rate labelled exactly `label` (NaN if absent)."
+exact_value(hdr, row, label) = (i = findfirst(==(label), hdr); i === nothing ? NaN : row[i])
+
+const COLUMNS = ["folder", "task", "data", "key", "status", "condition", "sample", "joint", "model", "config", "topology", "G", "R", "S",
+                 "insertstep", "hidden_targets", "ntraces", "n_obs", "n_params", "llml", "WAIC", "WAIC_se", "AIC", "delta_WAIC",
                  "rank_WAIC", "delta_AIC", "rank_AIC", "max_rhat", "min_ess", "acceptance", "max_geweke", "max_mcse",
                  "converged", "convergence_failed", "kinetic_max_rhat", "kinetic_min_ess", "kinetic_max_geweke",
                  "kinetic_converged", "kinetic_convergence_failed", "noise_max_rhat", "noise_min_ess", "noise_max_geweke",
@@ -133,9 +150,10 @@ for arg in ARGS
         (startswith(f, "info_") && endswith(f, ".toml")) || continue
         key = f[6:end-5]
         pk = parse_task_key(key)
+        dwell = pk === nothing && (pk = parse_dwell_key(key)) !== nothing
         pk === nothing && (push!(other, key); continue)
         m = model_spec(pk.model)
-        r = Dict{String,Any}("folder" => folder, "task" => task, "key" => key, "condition" => pk.cond,
+        r = Dict{String,Any}("folder" => folder, "task" => dwell ? "dwell" : task, "data" => dwell ? "dwell" : "trace", "key" => key, "condition" => pk.cond,
                              "sample" => pk.sample, "joint" => pk.joint, "model" => m.name,
                              "config" => config_code(m.R, m.S, m.insertstep), "topology" => m.topology,
                              "G" => m.G, "R" => m.R, "S" => m.S, "insertstep" => m.insertstep,
@@ -152,7 +170,7 @@ for arg in ARGS
         rf = read_ratefile(ratefile)
         row = rf.rows[StochasticGene.get_row(RATETYPE)]
         r["status"] = "finished"
-        r["n_params"] = Int(ms.n_params)
+        r["n_params"] = Int(ms.n_params); r["n_obs"] = ms.n_obs
         r["llml"] = ms.llml; r["WAIC"] = ms.waic; r["WAIC_se"] = ms.waic_se; r["AIC"] = ms.aic
         r["max_rhat"] = ms.max_rhat; r["min_ess"] = ms.min_ess; r["acceptance"] = ms.acceptance
         r["max_geweke"] = ms.max_geweke; r["max_mcse"] = ms.max_mcse
@@ -161,6 +179,24 @@ for arg in ARGS
         r["kinetic_max_geweke"] = ms.kinetic_max_geweke
         r["kinetic_converged"], r["kinetic_convergence_failed"] =
             convergence_check(ms.kinetic_max_rhat, ms.kinetic_min_ess, ms.kinetic_max_geweke)
+        if dwell
+            # dwell-time fits have no noise parameters: every parameter is kinetic, the noise columns stay empty.
+            # Hidden-unit dwell fits: unit 1 = hidden regime, unit 2 = gene (the opposite of the trace fits).
+            if m.hidden
+                r["Rshift_1"] = exact_value(rf.hdr, row, "Rshift2_1")
+                r["Eject"] = exact_value(rf.hdr, row, "Eject2")
+                r["Initiate"] = exact_value(rf.hdr, row, "Initiate2")
+                r["hidden_kf"] = exact_value(rf.hdr, row, "Rate1_12")
+                r["hidden_kb"] = exact_value(rf.hdr, row, "Rate1_21")
+                r["gammas"] = join([exact_value(rf.hdr, row, "Coupling_$i") for i in eachindex(m.targets)], ";")
+            else
+                r["Rshift_1"] = exact_value(rf.hdr, row, "Rshift_1")
+                r["Eject"] = exact_value(rf.hdr, row, "Eject")
+                r["Initiate"] = exact_value(rf.hdr, row, "Initiate")
+            end
+            push!(rows, r)
+            continue
+        end
         r["noise_max_rhat"] = ms.noise_max_rhat; r["noise_min_ess"] = ms.noise_min_ess; r["noise_max_geweke"] = ms.noise_max_geweke
         r["Rshift_1"] = rate_value(rf.hdr, row, "Rshift_1")
         r["Eject"] = rate_value(rf.hdr, row, "Eject")
@@ -178,17 +214,10 @@ for arg in ARGS
         end
         push!(rows, r)
     end
-    if isempty(rows) && !isempty(other) && all(k -> occursin("-dt-", k), other)
-        println("folder $folder: $(length(other)) dwell-time fits (-dt- keys) and no trace fits; no table written.\n",
-                "  23_fit_table.jl is for trace fits. For dwell-time fits run\n",
-                "    julia --project=\$SG_PROJECT 31_dwell_report.jl $folder\n",
-                "  -> results/$folder/dwelltime_report/fits.csv (AIC, WAIC, KS, Rhat, ESS, Geweke, converged, rates)")
-        return
-    end
     # deltas and ranks within each dataset of this folder
     fin = [r for r in rows if r["status"] == "finished"]
-    for ds in unique([(r["condition"], r["sample"], r["joint"]) for r in fin])
-        sel = [r for r in fin if (r["condition"], r["sample"], r["joint"]) == ds]
+    for ds in unique([(r["data"], r["condition"], r["sample"], r["joint"]) for r in fin])
+        sel = [r for r in fin if (r["data"], r["condition"], r["sample"], r["joint"]) == ds]
         for (name, dname, rname) in (("WAIC", "delta_WAIC", "rank_WAIC"), ("AIC", "delta_AIC", "rank_AIC"))
             v = Float64[r[name] for r in sel]
             ok = filter(isfinite, v)
@@ -200,26 +229,28 @@ for arg in ARGS
             end
         end
     end
-    sort!(rows; by=r -> (r["condition"], r["joint"], r["sample"], r["status"] != "finished",
+    sort!(rows; by=r -> (r["data"] != "trace", r["condition"], r["joint"], r["sample"], r["status"] != "finished",
                           get(r, "rank_$RANK_BY", 0) isa Int ? get(r, "rank_$RANK_BY", 0) : typemax(Int), r["key"]))
     out = joinpath(dir, "fig23_fit_table.csv")
     write_provenance(out, rows, COLUMNS)
     println("folder $folder (task $task): $(length(fin)) finished, $(length(unfinished)) unfinished -> $out")
     println("  converged = $CONVERGENCE_RULE; of $(length(fin)) finished fits, $(count(r -> r["converged"] == true, fin)) pass ",
             "over all parameters and $(count(r -> r["kinetic_converged"] == true, fin)) over the kinetic parameters only")
-    for ds in unique([(r["condition"], r["sample"], r["joint"]) for r in fin])
-        sel = sort([r for r in fin if (r["condition"], r["sample"], r["joint"]) == ds]; by=r -> r[RANK_BY])
-        println("  $(ds[1]) $(ds[2])$(ds[3] ? " (joint)" : ""): $(length(sel)) models")
+    for ds in unique([(r["data"], r["condition"], r["sample"], r["joint"]) for r in fin])
+        sel = sort([r for r in fin if (r["data"], r["condition"], r["sample"], r["joint"]) == ds]; by=r -> r[RANK_BY])
+        println("  $(ds[2]) $(ds[3])$(ds[4] ? " (joint)" : "")$(ds[1] == "dwell" ? " (dwell-time fits)" : ""): $(length(sel)) models")
         for r in sel[1:min(end, 10)]
+            diag(rh, es, gw, ok, failed) = "rhat $(round(rh; digits=3)) ess $(round(es; digits=0)) geweke $(round(gw; digits=2))" *
+                                           (ok ? "  converged" : "  NOT CONVERGED ($failed)")
             println("    ", rpad(r["model"], 14), " AIC ", round(r["AIC"]; digits=2), "  dAIC ", round(r["delta_AIC"]; digits=2),
-                    "  WAIC ", round(r["WAIC"]; digits=2), "  dWAIC ", round(r["delta_WAIC"]; digits=2), "\n      kinetic: rhat ", round(r["kinetic_max_rhat"]; digits=3),
-                    " ess ", round(r["kinetic_min_ess"]; digits=0), " geweke ", round(r["kinetic_max_geweke"]; digits=2),
-                    r["kinetic_converged"] ? "  converged" : "  NOT CONVERGED ($(r["kinetic_convergence_failed"]))",
-                    "   |  all parameters: rhat ", round(r["max_rhat"]; digits=3),
-                    " ess ", round(r["min_ess"]; digits=0), " geweke ", round(r["max_geweke"]; digits=2),
-                    r["converged"] ? "  converged" : "  NOT CONVERGED ($(r["convergence_failed"]))")
+                    "  WAIC ", round(r["WAIC"]; digits=2), "  dWAIC ", round(r["delta_WAIC"]; digits=2), "\n      ",
+                    r["data"] == "dwell" ?
+                        diag(r["max_rhat"], r["min_ess"], r["max_geweke"], r["converged"], r["convergence_failed"]) :
+                        "kinetic: " * diag(r["kinetic_max_rhat"], r["kinetic_min_ess"], r["kinetic_max_geweke"],
+                                           r["kinetic_converged"], r["kinetic_convergence_failed"]) *
+                        "   |  all parameters: " * diag(r["max_rhat"], r["min_ess"], r["max_geweke"], r["converged"], r["convergence_failed"]))
         end
     end
     isempty(unfinished) || (println("  unfinished:"); foreach(k -> println("    - ", k), unfinished))
-    isempty(other) || println("  ignored (not Task-1/2 trace keys): ", join(other, ", "))
+    isempty(other) || println("  ignored (not -tr-/-trs-/-dt- keys): ", join(other, ", "))
 end

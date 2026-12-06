@@ -13,7 +13,7 @@
 #   21_stage_task2a_ownfrozen.jl Task 2A  refit, each model frozen at its OWN noise / Rshift / Eject
 #   22_stage_task2b_reffrozen.jl Task 2B  refit, all models frozen at YOUR reference's noise / Rshift / Eject
 #   fig23_refit_common.jl        shared by 21 and 22
-#   23_fit_table.jl              Task 3.1-3.2  fit / convergence statistics, WAIC / AIC within each dataset
+#   23_fit_table.jl              Task 3.1-3.2  fit / convergence statistics, WAIC / AIC within each dataset (trace and dwell-time fits)
 #   24_simulate_decode.jl        Task 3.3-3.6, 3.9  simulate x100 (StochasticGene simulate_trace_vector, reporter
 #                                                   counts), decode the experiment, ON/OFF dwell times
 #   25_fcs.R                     Task 3.7  FCS with your fcs_multitau_xcor_final.R (as 0_experimental.R)
@@ -102,7 +102,11 @@ cd $SG_ROOT/swarm-$DWELL_ENH  && swarm -f fit.swarm -g 32 -t 18 --time 26:00:00 
 cd $SG_ROOT
 # (the folders are fig23-dwell-model-<cond>-$SG_TAG; check the printed names match $DWELL_GENE / $DWELL_ENH)
 
-# after the dwell-time runs: data vs fitted distributions, AIC / WAIC, KS, Rhat
+# after the dwell-time runs: fit table from the measures files (AIC, WAIC, Rhat, ESS, Geweke, acceptance, converged,
+# same columns as the trace fits; no noise parameters, so kinetic_* = overall and noise_* empty)
+julia --project=$SG_PROJECT $FIG23/23_fit_table.jl $DWELL_GENE $DWELL_ENH
+# -> results/<folder>/fig23_fit_table.csv (deltas/ranks within condition x sample)
+# data vs fitted distributions, KS, plots
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_GENE
 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_ENH
 python3 $FIG23/31_dwell_report.py $DWELL_GENE --out $SG_ROOT/results/$DWELL_GENE/dwelltime_report/report.pdf

@@ -29,7 +29,8 @@
 #   rates_<key>.txt        median row (row 4): Initiate / Rshift / Eject when they are not fitted (frozen in
 #                          Task 2A/2B), used as fixed values without an interval.
 #   convergence            trace folders: fig23_fit_table.csv (kinetic_converged, else converged; 23_fit_table.jl),
-#                          dwell folders: dwelltime_report/fits.csv (converged; 31_dwell_report.jl).
+#                          dwell folders: fig23_fit_table.csv (23_fit_table.jl) and/or dwelltime_report/fits.csv
+#                          (converged; 31_dwell_report.jl).
 #                          Only written to the comparison CSV, not used in the figures.
 # Kinetic rates only (noise and decay are not compared). Labels are put on one scale for all fit types:
 #   k12, k21, k23, k32, ...  promoter transitions G_i -> G_j        Initiate, Rshift (= Rshift_1, all tied), Eject
