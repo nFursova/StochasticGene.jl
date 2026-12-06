@@ -21,12 +21,17 @@
 #     when the file has no group rows (all fitted parameters are of one kind, e.g. Task 2) they equal the
 #     overall values,
 #   noise_max_rhat, noise_min_ess, noise_max_geweke (group noise_parameters; NaN when nothing noise is fitted),
-#   median Rshift_1, Eject, Initiate (population values), hidden k_f, k_b, gammas, ref_key (Task 2B)
+#   ref_key (Task 2B),
+#   then EVERY kinetic rate (row SG_RATETYPE of rates_<key>.txt, default median; population values: hyper_ block of
+#   hierarchical fits, _top rates of joint fits), the union over the fits of the folder (empty where a model lacks it):
+#     Rate_ij (promoter G_i -> G_j), Initiate, Rshift_1.., Eject, hidden_kf, hidden_kb (hidden regime low -> high /
+#     high -> low), gamma_<target> (coupling of the hidden unit to R12 / R23 / Ini).
+#   Noise parameters, Decay (not fitted) and the unused Eject/Decay of the hidden unit are not listed.
 # Dwell-time fits are read the same way (measures AIC, WAIC, Rhat, ESS, Geweke, acceptance) but have no noise
 # parameters: all their parameters are kinetic, so kinetic_* = the overall values and the noise_* columns are empty.
 # Their deltas/ranks are within (dwell, condition, sample), never mixed with trace fits. In hidden-unit dwell fits
 # the gene is unit 2 (Rshift2_1, Eject2, Initiate2) and the hidden regime unit 1 (k_f = Rate1_12, k_b = Rate1_21);
-# the table reports them under the same column names as the trace fits.
+# the rates are swapped back and reported under the same column names as the trace fits.
 # measures_<key>.txt (src/io.jl write_measures): row 1 = llml, normalized ll, n_obs, n_params, mean ll,
 # std ll, 3 ll quantiles, WAIC, WAIC SE, AIC; row 3 = accepted, total; rows 9-12 = max Rhat, min ESS,
 # max |Geweke|, max MCSE. WAIC and AIC are on the deviance scale (lower is better).
@@ -92,15 +97,6 @@ function read_measures(path)
             noise_max_rhat=noise[1], noise_min_ess=noise[2], noise_max_geweke=noise[3])
 end
 
-"First (population / top-level) value of a rate whose canonical label is `base` (joint labels: base_<owner>)."
-function rate_value(hdr, row, base)
-    for (i, h) in enumerate(hdr)
-        c = canonical_label(h)
-        (c == base || startswith(c, base * "_")) && return row[i]
-    end
-    return NaN
-end
-
 function ranks(vals)
     out = fill(0, length(vals))
     idx = sortperm(vals)
@@ -124,12 +120,63 @@ end
 "Value of the rate labelled exactly `label` (NaN if absent)."
 exact_value(hdr, row, label) = (i = findfirst(==(label), hdr); i === nothing ? NaN : row[i])
 
+"""All kinetic rates of one fit (population / shared values: the first occurrence of each label, i.e. the hyper_
+block of hierarchical fits and the _top rates of joint fits), on one naming scheme for trace and dwell fits:
+Rate_ij (promoter G transitions), Initiate, Rshift_i, Eject, hidden_kf, hidden_kb, gamma_<target>. Noise parameters,
+Decay (not fitted) and the unused Eject/Decay of the hidden unit are left out. Hidden-unit dwell fits number the units
+the other way round (unit 1 hidden, unit 2 gene); they are swapped back first."""
+function kinetic_rates(hdr, row, m, dwell::Bool)
+    swap(l) = replace(l, r"^(Rate|Initiate|Rshift|Eject|Decay)([12])" => s -> s[1:end-1] * (s[end] == '1' ? "2" : "1"))
+    out = Pair{String,Float64}[]
+    seen = Set{String}()
+    for (i, h) in enumerate(hdr)
+        l = replace(String(h), r"^hyper_" => "", r"_top$" => "")
+        startswith(l, "noiseparam") && continue
+        dwell && m.hidden && (l = swap(l))
+        name = if (c = match(r"^Rate1?_(\d+)$", l)) !== nothing
+            "Rate_" * c[1]
+        elseif (c = match(r"^Rshift1?_(\d+)$", l)) !== nothing
+            "Rshift_" * c[1]
+        elseif l in ("Initiate", "Initiate1")
+            "Initiate"
+        elseif l in ("Eject", "Eject1")
+            "Eject"
+        elseif l == "Rate2_12"
+            "hidden_kf"
+        elseif l == "Rate2_21"
+            "hidden_kb"
+        elseif (c = match(r"^Coupling_(\d+)$", l)) !== nothing
+            j = parse(Int, c[1])
+            "gamma_" * (j <= length(m.targets) ? m.targets[j] : string(j))
+        else
+            ""                  # Decay*, Eject2 / Decay2 of the hidden unit
+        end
+        (isempty(name) || name in seen) && continue
+        push!(seen, name)
+        push!(out, name => Float64(row[i]))
+    end
+    return out
+end
+
+"Order of the rate columns: Rate_ij, Initiate, Rshift_i, Eject, hidden_kf, hidden_kb, gamma_<target>."
+function rate_order(n)
+    num(s) = (c = match(r"(\d+)$", s); c === nothing ? 0 : parse(Int, c[1]))
+    startswith(n, "Rate_") && return (1, num(n), n)
+    n == "Initiate" && return (2, 0, n)
+    startswith(n, "Rshift_") && return (3, num(n), n)
+    n == "Eject" && return (4, 0, n)
+    n == "hidden_kf" && return (5, 0, n)
+    n == "hidden_kb" && return (6, 0, n)
+    startswith(n, "gamma_") && return (7, findfirst(==(n[7:end]), ["R12", "R23", "Ini"]) |> x -> x === nothing ? 9 : x, n)
+    return (8, 0, n)
+end
+
 const COLUMNS = ["folder", "task", "data", "key", "status", "condition", "sample", "joint", "model", "config", "topology", "G", "R", "S",
                  "insertstep", "hidden_targets", "ntraces", "n_obs", "n_params", "llml", "WAIC", "WAIC_se", "AIC", "delta_WAIC",
                  "rank_WAIC", "delta_AIC", "rank_AIC", "max_rhat", "min_ess", "acceptance", "max_geweke", "max_mcse",
                  "converged", "convergence_failed", "kinetic_max_rhat", "kinetic_min_ess", "kinetic_max_geweke",
                  "kinetic_converged", "kinetic_convergence_failed", "noise_max_rhat", "noise_min_ess", "noise_max_geweke",
-                 "Rshift_1", "Eject", "Initiate", "hidden_kf", "hidden_kb", "gammas", "ref_key"]
+                 "ref_key"]     # followed by every kinetic rate (kinetic_rates), the union over the fits of the folder
 
 for arg in ARGS
     dir = resolve_folder(arg)
@@ -179,38 +226,20 @@ for arg in ARGS
         r["kinetic_max_geweke"] = ms.kinetic_max_geweke
         r["kinetic_converged"], r["kinetic_convergence_failed"] =
             convergence_check(ms.kinetic_max_rhat, ms.kinetic_min_ess, ms.kinetic_max_geweke)
+        for (n, v) in kinetic_rates(rf.hdr, row, m, dwell)
+            r[n] = v
+        end
         if dwell
             # dwell-time fits have no noise parameters: every parameter is kinetic, the noise columns stay empty.
-            # Hidden-unit dwell fits: unit 1 = hidden regime, unit 2 = gene (the opposite of the trace fits).
-            if m.hidden
-                r["Rshift_1"] = exact_value(rf.hdr, row, "Rshift2_1")
-                r["Eject"] = exact_value(rf.hdr, row, "Eject2")
-                r["Initiate"] = exact_value(rf.hdr, row, "Initiate2")
-                r["hidden_kf"] = exact_value(rf.hdr, row, "Rate1_12")
-                r["hidden_kb"] = exact_value(rf.hdr, row, "Rate1_21")
-                r["gammas"] = join([exact_value(rf.hdr, row, "Coupling_$i") for i in eachindex(m.targets)], ";")
-            else
-                r["Rshift_1"] = exact_value(rf.hdr, row, "Rshift_1")
-                r["Eject"] = exact_value(rf.hdr, row, "Eject")
-                r["Initiate"] = exact_value(rf.hdr, row, "Initiate")
-            end
             push!(rows, r)
             continue
         end
         r["noise_max_rhat"] = ms.noise_max_rhat; r["noise_min_ess"] = ms.noise_min_ess; r["noise_max_geweke"] = ms.noise_max_geweke
-        r["Rshift_1"] = rate_value(rf.hdr, row, "Rshift_1")
-        r["Eject"] = rate_value(rf.hdr, row, "Eject")
-        r["Initiate"] = rate_value(rf.hdr, row, "Initiate")
         if pk.joint
             r["ntraces"] = count(h -> startswith(h, "noiseparam_1_"), rf.hdr)
         else
             nall = layout(m).nall
             r["ntraces"] = length(rf.hdr) ÷ nall - 2
-        end
-        if m.hidden
-            r["hidden_kf"] = rate_value(rf.hdr, row, "Rate2_12")
-            r["hidden_kb"] = rate_value(rf.hdr, row, "Rate2_21")
-            r["gammas"] = join([rate_value(rf.hdr, row, "Coupling_$i") for i in eachindex(m.targets)], ";")
         end
         push!(rows, r)
     end
@@ -232,7 +261,8 @@ for arg in ARGS
     sort!(rows; by=r -> (r["data"] != "trace", r["condition"], r["joint"], r["sample"], r["status"] != "finished",
                           get(r, "rank_$RANK_BY", 0) isa Int ? get(r, "rank_$RANK_BY", 0) : typemax(Int), r["key"]))
     out = joinpath(dir, "fig23_fit_table.csv")
-    write_provenance(out, rows, COLUMNS)
+    ratecols = sort(unique(vcat([[k for k in keys(r) if k ∉ COLUMNS] for r in rows]...)); by=rate_order)
+    write_provenance(out, rows, vcat(COLUMNS, ratecols))
     println("folder $folder (task $task): $(length(fin)) finished, $(length(unfinished)) unfinished -> $out")
     println("  converged = $CONVERGENCE_RULE; of $(length(fin)) finished fits, $(count(r -> r["converged"] == true, fin)) pass ",
             "over all parameters and $(count(r -> r["kinetic_converged"] == true, fin)) over the kinetic parameters only")
