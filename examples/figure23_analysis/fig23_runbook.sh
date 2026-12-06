@@ -108,6 +108,12 @@ cd $SG_ROOT
 #   SG_TAG=<tag of $DWELL_GENE / $DWELL_ENH> SG_MODELS=$NEW2H SG_MAXTIME=86400 SG_SOURCES=model SG_DATACONDS=gene,enhancer \
 #     julia --project=$SG_PROJECT $FIG23/30_stage_dwell_expanded.jl
 #   then the same two swarm lines as above
+# Continue the finished dwell fits (every model of the default list must be finished in the old folders): each fit
+# restarts from its own posterior-median rates with all its saved settings (priors, fitted parameters, ties, data,
+# chains), changing only propcv (default 0.1) and maxtime (default 24 h), into NEW folders fig23-dwell-model-<cond>-$SG_TAG.
+#   SG_FROM_TAG=<tag of the finished folders> SG_TAG=<new tag, e.g. 2026-12-07-median-propcv01-24h> \
+#     julia --project=$SG_PROJECT $FIG23/30_re_stage_dwell_expanded.jl
+#   then run the printed swarm lines
 
 # after the dwell-time runs: fit table from the measures files (AIC, WAIC, Rhat, ESS, Geweke, acceptance, converged,
 # same columns as the trace fits; no noise parameters, so kinetic_* = overall and noise_* empty)
