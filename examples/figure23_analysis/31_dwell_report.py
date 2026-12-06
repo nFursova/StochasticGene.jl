@@ -20,9 +20,16 @@ histograms (dataset):
   1. ranking page: models ranked by AIC: delta AIC (below 2 = as good as the best, above 10 = clearly worse), delta
      WAIC, Akaike weight, KS distance ON / OFF (largest gap between the data and model CDFs), largest Rhat, number of
      parameters; NOT CONVERGED unless max Rhat < 1.1, min ESS > 100 and max |Geweke| < 3
-  2. overview page: ON and OFF, data (points) and every model (lines; the three best by AIC in colour), probability
-     per bin and survival, log scale
-  3. model pages, two models per page in order of delta AIC: per model 2 rows (ON, OFF) x 3 columns (PDF, CDF,
+  2. overview page: ON and OFF, data (points) and every model (lines; the three best by AIC in colour), CDF and
+     survival
+  3. summary pages, for ON and OFF and for PDF, CDF and survival separately (data = points in every panel):
+     a. panels = promoter architecture (G + topology: 2none, 2gior, 3none, 3cyc, 3kp, 3hR12, ...),
+        colour = reporter configuration (R S insertstep: 301, 401, ...)
+     b. panels = reporter configuration, colour = architecture
+     c. 2-state vs 3-state: one panel per 3-state architecture with its 2-state counterpart (3none / 3cyc / 3kp vs
+        2none; hidden-unit architectures vs 2gior), colour = reporter configuration, open circles + dashed = 2-state,
+        filled triangles + solid = 3-state
+  4. model pages, two models per page in order of delta AIC: per model 2 rows (ON, OFF) x 3 columns (PDF, CDF,
      survival), data (points) vs the fitted model (line); title: key, dAIC, dWAIC, KS ON/OFF, Rhat
 Trace fits (report_tracefits.pdf). Per folder and dataset (condition x sample, joint fits separately):
   1. ranking page: models ranked by AIC_sim (simulation-based: -2 sum_k n_k log p_k + 2 n_params, p_k the pooled
@@ -199,18 +206,11 @@ def ranking_page(group, title):
     return fig
 
 
-def shown(p, kind):
-    """Probability per bin, or survival (fraction in this bin or later), with values the log scale cannot show
-    (empty bins; values below 1e-5 of the largest, where the numerical solution of the model is noise) left out."""
-    values = p if kind == "probability" else np.cumsum(p[::-1])[::-1]
-    return np.where(values > 1e-5 * np.nanmax(values), values, np.nan)
-
-
 def distribution_page(group, dists, title):
     fig, axes = plt.subplots(2, 2, figsize=(11, 8))
     order = list(group.index)
     for col, dttype in enumerate(["ON", "OFF"]):
-        for row, kind in enumerate(["probability", "survival"]):
+        for row, kind in enumerate(["cdf", "survival"]):
             ax = axes[row, col]
             data_drawn = False
             for rank_i, i in reversed(list(enumerate(order))):      # best drawn last, on top
@@ -220,20 +220,168 @@ def distribution_page(group, dists, title):
                     continue
                 d = d.sort_values("time")
                 if not data_drawn:
-                    ax.plot(d["time"], shown(d["data"].to_numpy(), kind), "o", ms=3, color="black", label="data", zorder=10)
+                    ax.plot(d["time"], curve(d, "data", kind), "o", ms=3, color="black", label="data", zorder=10)
                     data_drawn = True
                 best = rank_i < 3
-                ax.plot(d["time"], shown(d["model"].to_numpy(), kind), color=BEST[rank_i] if best else OTHER,
+                ax.plot(d["time"], curve(d, "model", kind), color=BEST[rank_i] if best else OTHER,
                         lw=1.6 if best else 0.7, zorder=5 if best else 1,
                         label=f'{fit["label"]} (dAIC {fit["delta_AIC"]:.1f})' if best else None)
-            ax.set_yscale("log")
+            if kind == "cdf":
+                ax.set_ylim(-0.02, 1.02)
+            else:
+                ax.set_yscale("log")
             ax.set_xlabel("dwell time (as in the histogram files)")
-            ax.set_ylabel("probability per bin" if kind == "probability" else "fraction in this bin or later")
-            ax.set_title(f"{dttype} times, {kind}", fontsize=9)
+            ax.set_ylabel(YLABEL[kind])
+            ax.set_title(f"{dttype} times, {'CDF' if kind == 'cdf' else kind}", fontsize=9)
     axes[0, 0].legend(fontsize=7, frameon=False)
     fig.suptitle(f"DWELL-TIME FITS. {title}: data and models (grey = the other models)", fontsize=10, x=0.01, ha="left")
     fig.tight_layout()
     return fig
+
+
+def curve(d, col, kind):
+    """One plotted curve of distributions.csv rows (sorted by time): col = data or model; kind = pdf, cdf, survival.
+    PDF and survival: values a log axis can show (> 1e-5 of the largest), CDF: as is."""
+    v = d[col if kind == "pdf" else f"{col}_{kind}"].to_numpy(float)
+    return v if kind == "cdf" else logmask(v)
+
+
+# ------------------------------------------------------------------------------------------------
+# dwell-time fits: summary pages (all models of a set of histograms on one page, faceted)
+# ------------------------------------------------------------------------------------------------
+# architecture = G + promoter topology (2none, 3kp, 3hIni, ...), reporter configuration = R S insertstep (301, ...),
+# both from the model name <G><R><S><insertstep><topology>.
+ARCH_ORDER = ["2none", "2gior", "3none", "3cyc", "3kp", "3hR12", "3hR23", "3hIni", "3hR12R23", "3hR12R23Ini"]
+CONFIG_ORDER = ["301", "302", "303", "401", "403", "404", "501", "504", "505"]
+PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
+# 2-state counterpart of each 3-state architecture: no hidden unit -> 2none, hidden unit -> 2gior (the only 2-state
+# hidden-unit model; its hidden regime acts on R12)
+TWO_STATE_OF = {"3none": "2none", "3cyc": "2none", "3kp": "2none", "3hR12": "2gior", "3hR23": "2gior",
+                "3hIni": "2gior", "3hR12R23": "2gior", "3hR12R23Ini": "2gior"}
+KIND_NAME = {"pdf": "PDF", "cdf": "CDF", "survival": "survival"}
+
+
+def arch_config(model):
+    m = str(model)
+    return (m[0] + m[4:], m[1:4]) if len(m) > 4 and m[:4].isdigit() else (m, "")
+
+
+def ordered(values, order):
+    return [v for v in order if v in values] + sorted(v for v in values if v not in order)
+
+
+def colour_map(values, order):
+    return {v: PALETTE[i % len(PALETTE)] for i, v in enumerate(ordered(values, order))}
+
+
+def facet_axes(n, figsize=(15, 10.5)):
+    ncol = 4 if n > 9 else 3 if n > 4 else n
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=figsize, sharex=True, sharey=True, squeeze=False)
+    for ax in axes.flat[n:]:
+        ax.set_axis_off()
+    return fig, list(axes.flat)
+
+
+def summary_frame(group, dists, dttype):
+    """Rows of the set's fits with architecture, configuration and the (time-sorted) distribution rows."""
+    out = []
+    for _, fit in group.iterrows():
+        d = dists[(dists["folder"] == fit["folder"]) & (dists["key"] == fit["key"]) & (dists["dttype"] == dttype)]
+        if d.empty:
+            continue
+        a, c = arch_config(fit["model"])
+        out.append((a, c, fit, d.sort_values("time")))
+    return out
+
+
+def finish_summary(fig, axes, kind, dttype, handles, title, what, xmax):
+    for ax in axes:
+        if not ax.axison:
+            continue
+        if kind == "cdf":
+            ax.set_ylim(-0.02, 1.02)
+        else:
+            ax.set_yscale("log")
+        ax.set_xlim(0, 1.03 * xmax)
+        ax.tick_params(labelsize=7)
+    ncol = fig.axes[0].get_subplotspec().get_gridspec().ncols
+    for i, ax in enumerate(axes):
+        if ax.axison:
+            ax.tick_params(labelbottom=True)
+            i % ncol == 0 and ax.set_ylabel(YLABEL[kind], fontsize=7)
+            ax.set_xlabel("dwell time (histogram units)", fontsize=7)
+    fig.legend(handles=handles, loc="lower center", ncol=min(len(handles), 12), fontsize=8, frameon=False)
+    fig.suptitle(f"DWELL-TIME FITS. {title}: {dttype} times, {KIND_NAME[kind]}. {what}", fontsize=10, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+    return fig
+
+
+def data_handle():
+    return plt.Line2D([], [], ls="none", marker="o", ms=3, color=DATA, label="data")
+
+
+def facet_page(rows, kind, dttype, title, by):
+    """by = 'arch': one panel per architecture, colour = reporter configuration; by = 'config': the reverse."""
+    panel_of, colour_of = (0, 1) if by == "arch" else (1, 0)
+    panels = ordered({r[panel_of] for r in rows}, ARCH_ORDER if by == "arch" else CONFIG_ORDER)
+    colours = colour_map({r[colour_of] for r in rows}, CONFIG_ORDER if by == "arch" else ARCH_ORDER)
+    fig, axes = facet_axes(len(panels))
+    xmax = max(xmax_of(d["time"].to_numpy(), d["data"].to_numpy(), d["model"].to_numpy()) for *_, d in rows)
+    for ax, p in zip(axes, panels):
+        sel = [r for r in rows if r[panel_of] == p]
+        d0 = sel[0][3]
+        ax.plot(d0["time"], curve(d0, "data", kind), "o", ms=2.2, color=DATA, zorder=10)
+        for r in sel:
+            ax.plot(r[3]["time"], curve(r[3], "model", kind), color=colours[r[colour_of]], lw=1.2)
+        ax.set_title(p if by == "arch" else f"reporter configuration {p}", fontsize=9)
+    handles = [data_handle()] + [plt.Line2D([], [], color=c, lw=1.5, label=k) for k, c in colours.items()]
+    what = ("panels = promoter architecture, colour = reporter configuration (R S insertstep)" if by == "arch" else
+            "panels = reporter configuration (R S insertstep), colour = promoter architecture")
+    return finish_summary(fig, axes, kind, dttype, handles, title, what, xmax)
+
+
+def two_vs_three_page(rows, kind, dttype, title):
+    """One panel per 3-state architecture with its 2-state counterpart (TWO_STATE_OF); colour = reporter
+    configuration, marker = 2-state (open circle, dashed) or 3-state (filled triangle, solid)."""
+    archs = {r[0] for r in rows}
+    panels = [a for a in ordered(archs, ARCH_ORDER) if a in TWO_STATE_OF and TWO_STATE_OF[a] in archs]
+    if not panels:
+        return None
+    colours = colour_map({r[1] for r in rows}, CONFIG_ORDER)
+    fig, axes = facet_axes(len(panels))
+    xmax = max(xmax_of(d["time"].to_numpy(), d["data"].to_numpy(), d["model"].to_numpy()) for *_, d in rows)
+    for ax, a3 in zip(axes, panels):
+        a2 = TWO_STATE_OF[a3]
+        sel = [r for r in rows if r[0] in (a2, a3)]
+        d0 = sel[0][3]
+        ax.plot(d0["time"], curve(d0, "data", kind), "o", ms=2.2, color=DATA, zorder=10)
+        for a, c, _, d in sel:
+            three = a == a3
+            n = len(d)
+            ax.plot(d["time"], curve(d, "model", kind), color=colours[c], lw=1.1, ls="-" if three else "--",
+                    marker="^" if three else "o", ms=3.5, mfc=colours[c] if three else "white",
+                    markevery=max(1, n // 12), zorder=3 if three else 2)
+        ax.set_title(f"{a2} vs {a3}", fontsize=9)
+    handles = ([data_handle()] + [plt.Line2D([], [], color=c, lw=1.5, label=k) for k, c in colours.items()] +
+               [plt.Line2D([], [], color="black", ls="--", marker="o", mfc="white", ms=4, label="2-state"),
+                plt.Line2D([], [], color="black", ls="-", marker="^", ms=4, label="3-state")])
+    return finish_summary(fig, axes, kind, dttype, handles, title,
+                          "2-state vs 3-state models per architecture; colour = reporter configuration", xmax)
+
+
+def summary_pages(group, dists, title):
+    """Per ON / OFF and per PDF / CDF / survival: by architecture, by reporter configuration, 2- vs 3-state."""
+    for dttype in ["ON", "OFF"]:
+        rows = summary_frame(group, dists, dttype)
+        if not rows:
+            continue
+        for kind in KINDS:
+            yield facet_page(rows, kind, dttype, title, "arch")
+            yield facet_page(rows, kind, dttype, title, "config")
+            fig = two_vs_three_page(rows, kind, dttype, title)
+            if fig is not None:
+                yield fig
 
 
 # ------------------------------------------------------------------------------------------------
@@ -522,7 +670,7 @@ def dwell_report(paths, out):
         for _, group in fits.groupby("data", sort=False):
             title = title_of(group)
             for figure in itertools.chain([ranking_page(group, title), distribution_page(group, dists, title)],
-                                          dwell_model_pages(group, dists, title)):
+                                          summary_pages(group, dists, title), dwell_model_pages(group, dists, title)):
                 pdf.savefig(figure)
                 plt.close(figure)
     print(f"wrote {pdf_path} and {with_suffix(out, 'dwellfits_model_ranking', '.csv')}")
