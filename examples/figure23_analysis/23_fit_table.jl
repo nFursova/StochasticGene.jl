@@ -178,6 +178,13 @@ for arg in ARGS
         end
         push!(rows, r)
     end
+    if isempty(rows) && !isempty(other) && all(k -> occursin("-dt-", k), other)
+        println("folder $folder: $(length(other)) dwell-time fits (-dt- keys) and no trace fits; no table written.\n",
+                "  23_fit_table.jl is for trace fits. For dwell-time fits run\n",
+                "    julia --project=\$SG_PROJECT 31_dwell_report.jl $folder\n",
+                "  -> results/$folder/dwelltime_report/fits.csv (AIC, WAIC, KS, Rhat, ESS, Geweke, converged, rates)")
+        return
+    end
     # deltas and ranks within each dataset of this folder
     fin = [r for r in rows if r["status"] == "finished"]
     for ds in unique([(r["condition"], r["sample"], r["joint"]) for r in fin])
