@@ -115,9 +115,9 @@ python3 $FIG23/31_dwell_report.py $DWELL_ENH  --out $SG_ROOT/results/$DWELL_ENH/
 #    curves and KS at the posterior-median rates (SG_RATETYPE=median), AIC at the ML rates;
 #    rates.csv (every posterior-median rate, SG_RATETYPE=median, in TRACE-fit order with trace-fit labels: hidden-unit fits swap units 1 and 2;
 #               trace noise parameters listed with empty values),
-#    report_dwellfits.pdf (per histogram set: ranking page, overview (CDF, survival), summary pages for ON/OFF x
-#                         PDF/CDF/survival: panels by architecture / by reporter configuration / 2- vs 3-state,
-#                         then 2 models per page: ON/OFF x PDF/CDF/survival),
+#    report_dwellfits.pdf (US letter; per histogram set: ranking pages, overview (CDF, survival), summary pages for
+#                         ON/OFF x CDF/survival with the data's 95% bootstrap: panels by architecture / by reporter
+#                         configuration, then 2 models per page: ON/OFF x PDF/CDF/survival),
 #    report_dwellfits_model_ranking.csv
 # optional: check the trace labels of rates.csv against the header of existing trace fits of the same models
 #   SG_CHECK_TRACE_FOLDER=$TASK1 julia --project=$SG_PROJECT $FIG23/31_dwell_report.jl $DWELL_GENE

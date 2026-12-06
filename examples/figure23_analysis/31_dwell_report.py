@@ -20,15 +20,13 @@ histograms (dataset):
   1. ranking page: models ranked by AIC: delta AIC (below 2 = as good as the best, above 10 = clearly worse), delta
      WAIC, Akaike weight, KS distance ON / OFF (largest gap between the data and model CDFs), largest Rhat, number of
      parameters; NOT CONVERGED unless max Rhat < 1.1, min ESS > 100 and max |Geweke| < 3
-  2. overview page: ON and OFF, data (points) and every model (lines; the three best by AIC in colour), CDF and
-     survival
-  3. summary pages, for ON and OFF and for PDF, CDF and survival separately (data = points in every panel):
+  2. overview page: ON and OFF, data (points, grey = 95% bootstrap) and every model (lines; the three best by AIC in
+     colour), CDF and survival
+  3. summary pages, for ON and OFF and for CDF and survival separately (data = points with the 95% bootstrap band
+     in every panel):
      a. panels = promoter architecture (G + topology: 2none, 2gior, 3none, 3cyc, 3kp, 3hR12, ...),
         colour = reporter configuration (R S insertstep: 301, 401, ...)
      b. panels = reporter configuration, colour = architecture
-     c. 2-state vs 3-state: one panel per 3-state architecture with its 2-state counterpart (3none / 3cyc / 3kp vs
-        2none; hidden-unit architectures vs 2gior), colour = reporter configuration, open circles + dashed = 2-state,
-        filled triangles + solid = 3-state
   4. model pages, two models per page in order of delta AIC: per model 2 rows (ON, OFF) x 3 columns (PDF, CDF,
      survival), data (points) vs the fitted model (line); title: key, dAIC, dWAIC, KS ON/OFF, Rhat
 Trace fits (report_tracefits.pdf). Per folder and dataset (condition x sample, joint fits separately):
@@ -46,10 +44,12 @@ Trace fits (report_tracefits.pdf). Per folder and dataset (condition x sample, j
      title: key, dAIC_sim, LL/event, p_KS and coverage ON/OFF, ACF coverage, trace-fit dAIC
   Also written: report_tracefits_acf.csv (the plotted autocorrelation summaries); the ranking CSV gets
   acf_coverage_signal / _binary / _reporter.
+Every page is US letter (portrait); every plot panel has height = 0.9 x width (ranking lists excepted: up to 45
+models per page). Dwell-fit model pages hold two models, trace-fit model pages one.
 PDF and survival on a log y axis (zeros and values below 1e-5 of the largest left out); CDF linear.
 The metric definitions are in the header of 31_dwell_report.jl.
 """
-import argparse, itertools, os
+import argparse, itertools, os, textwrap
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -65,8 +65,49 @@ MODEL = "#d1495b"                            # dwell fits: fitted model
 SIM = "#2a78d6"                              # trace fits: simulations
 TRUTH = "#555555"                            # trace fits: simulated truth
 KINDS = ["pdf", "cdf", "survival"]
+SUMMARY_KINDS = ["cdf", "survival"]
+LETTER = (8.5, 11.0)                         # every page: US letter, portrait (inches)
+ASPECT = 0.9                                 # every plot panel: height = 0.9 x width
+RANK_ROWS = 45                               # models per ranking page
 YLABEL = {"pdf": "probability per bin", "cdf": "fraction in this bin or earlier",
           "survival": "fraction in this bin or later"}
+
+
+# ------------------------------------------------------------------------------------------------
+# page layout: letter pages, panels placed in inches with height = ASPECT x width
+# ------------------------------------------------------------------------------------------------
+def letter_page():
+    return plt.figure(figsize=LETTER)
+
+
+def panel_grid(fig, nrow, ncol, top, left=0.75, right=0.25, wgap=0.55, hgap=0.6, width=None):
+    """nrow x ncol axes (row-major list) whose top edge is `top` inches from the top of the page; panel width fills
+    the page between left and right margins (or `width`), height = ASPECT x width. Returns (axes, bottom in inches
+    from the top of the page)."""
+    W, H = fig.get_size_inches()
+    w = width or (W - left - right - (ncol - 1) * wgap) / ncol
+    h = ASPECT * w
+    axes = []
+    for r in range(nrow):
+        for c in range(ncol):
+            x = left + c * (w + wgap)
+            y = top + r * (h + hgap) + h                    # bottom edge, from the top
+            axes.append(fig.add_axes([x / W, 1 - y / H, w / W, h / H]))
+    return axes, top + nrow * h + (nrow - 1) * hgap
+
+
+def page_title(fig, text, y=0.3, size=9, **kw):
+    """Title at the top left of the page, wrapped to the page width."""
+    W, H = fig.get_size_inches()
+    chars = int((W - 0.6) * 72 / (0.5 * size))
+    text = "\n".join(textwrap.fill(line, chars) for line in text.split("\n"))
+    fig.text(0.3 / W, 1 - y / H, text, fontsize=size, ha="left", va="top", **kw)
+
+
+def bottom_legend(fig, handles, y_in, ncol=6):
+    """Legend centred below the panels, y_in inches from the top of the page."""
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - y_in / fig.get_size_inches()[1]),
+               ncol=ncol, fontsize=7, frameon=False)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -160,20 +201,39 @@ def title_of(group):
     return f"{source} histograms, {name[0]}, {name[1] if len(name) > 1 else ''}"
 
 
-def bar_ranking(ax, labels, delta, texts, xlabel):
+def bar_ranking(ax, labels, delta, texts, xlabel, colours):
     n = len(labels)
-    y = np.arange(n)[::-1]
-    colours = [BEST[i] if i < 3 else "#7a7a7a" for i in range(n)]
+    y = max(n, RANK_ROWS) - 1 - np.arange(n)              # best at the top of the page
     d = np.where(np.isfinite(delta), np.maximum(delta, 0), np.nan)
     ax.barh(y, np.nan_to_num(d, nan=0) + 1, color=colours, height=0.7)
     ax.set_xscale("log")
+    ax.set_ylim(-0.6, max(n, RANK_ROWS) - 0.4)
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=8)
+    ax.set_yticklabels(labels, fontsize=6.5)
+    ax.tick_params(axis="x", labelsize=6.5)
     ax.axvline(3, color="black", lw=0.6, ls=":")      # delta = 2
     ax.axvline(11, color="black", lw=0.6, ls="--")    # delta = 10
-    ax.set_xlabel(xlabel)
+    ax.set_xlabel(xlabel, fontsize=7)
     for yi, t in zip(y, texts):
-        ax.text(1.03, yi, t, va="center", fontsize=7, family="monospace", transform=ax.get_yaxis_transform())
+        ax.text(1.03, yi, t, va="center", fontsize=5.6, family="monospace", transform=ax.get_yaxis_transform())
+
+
+def ranking_pages(labels, delta, texts, xlabel, title, note=None):
+    """Bar list of the models ranked by delta (best first), RANK_ROWS models per letter page. A list, not a plot
+    panel: its height follows the number of models, not ASPECT."""
+    labels, delta, texts = list(labels), np.asarray(delta, float), list(texts)
+    colours = [BEST[i] if i < 3 else "#7a7a7a" for i in range(len(labels))]
+    npages = max(1, int(np.ceil(len(labels) / RANK_ROWS)))
+    for p in range(npages):
+        sl = slice(p * RANK_ROWS, (p + 1) * RANK_ROWS)
+        fig = letter_page()
+        W, H = LETTER
+        ax = fig.add_axes([1.45 / W, 1.0 / H, 1.45 / W, (H - 1.9) / H])
+        bar_ranking(ax, labels[sl], delta[sl], texts[sl], xlabel, colours[sl])
+        page_title(fig, title + (f"  (page {p + 1} of {npages})" if npages > 1 else ""), size=8.5)
+        if note:
+            fig.text(0.3 / W, 0.35 / H, textwrap.fill(note, 160), fontsize=6.5, color="#444444")
+        yield fig
 
 
 def not_converged(row, prefix=""):
@@ -189,29 +249,25 @@ def not_converged(row, prefix=""):
 
 
 def ranking_page(group, title):
-    n = len(group)
-    fig, ax = plt.subplots(figsize=(13, max(3.0, 0.32 * n + 1.6)))
     texts = []
     for _, row in group.iterrows():
         flag = not_converged(row)
-        dwaic = f'   dWAIC {row["delta_WAIC"]:8.1f}' if "delta_WAIC" in row and pd.notna(row["delta_WAIC"]) else ""
-        texts.append(f'dAIC {row["delta_AIC"]:8.1f}{dwaic}   w {row["weight"]:.2f}   KS ON {row["KS_ON"]:.3f}   '
-                     f'KS OFF {row["KS_OFF"]:.3f}   Rhat {row["max_rhat"]:.2f}   k {row["parameters"]}{flag}')
-    bar_ranking(ax, group["label"], group["delta_AIC"].to_numpy(), texts,
-                "delta AIC + 1 (log scale; dotted = delta AIC 2, dashed = 10)")
+        dwaic = f'  dWAIC {row["delta_WAIC"]:7.1f}' if "delta_WAIC" in row and pd.notna(row["delta_WAIC"]) else ""
+        texts.append(f'dAIC {row["delta_AIC"]:7.1f}{dwaic}  w {row["weight"]:.2f}  KS ON {row["KS_ON"]:.3f}  '
+                     f'OFF {row["KS_OFF"]:.3f}  Rhat {row["max_rhat"]:.2f}  k {row["parameters"]}{flag}')
     events = f'{group["events_ON"].iloc[0]:.0f} ON and {group["events_OFF"].iloc[0]:.0f} OFF events'
-    ax.set_title(f"DWELL-TIME FITS. {title}: models ranked by AIC ({events})", fontsize=10, loc="left")
-    h = fig.get_size_inches()[1]
-    fig.subplots_adjust(left=0.17, right=0.42, bottom=0.7 / h, top=1 - 0.45 / h)
-    return fig
+    yield from ranking_pages(group["label"], group["delta_AIC"].to_numpy(), texts,
+                             "delta AIC + 1 (log; dotted = 2, dashed = 10)",
+                             f"DWELL-TIME FITS. {title}: models ranked by AIC ({events})")
 
 
 def distribution_page(group, dists, title):
-    fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+    fig = letter_page()
+    axes, bottom = panel_grid(fig, 2, 2, top=0.9)
     order = list(group.index)
     for col, dttype in enumerate(["ON", "OFF"]):
-        for row, kind in enumerate(["cdf", "survival"]):
-            ax = axes[row, col]
+        for row, kind in enumerate(SUMMARY_KINDS):
+            ax = axes[2 * row + col]
             data_drawn = False
             for rank_i, i in reversed(list(enumerate(order))):      # best drawn last, on top
                 fit = group.loc[i]
@@ -220,22 +276,19 @@ def distribution_page(group, dists, title):
                     continue
                 d = d.sort_values("time")
                 if not data_drawn:
-                    ax.plot(d["time"], curve(d, "data", kind), "o", ms=3, color="black", label="data", zorder=10)
+                    draw_exp_band(ax, d["time"].to_numpy(), d, "data", kind, "data, 95% bootstrap (dwells)")
+                    ax.plot(d["time"], curve(d, "data", kind), "o", ms=2.5, color="black", label="data", zorder=10)
                     data_drawn = True
                 best = rank_i < 3
                 ax.plot(d["time"], curve(d, "model", kind), color=BEST[rank_i] if best else OTHER,
-                        lw=1.6 if best else 0.7, zorder=5 if best else 1,
+                        lw=1.4 if best else 0.6, zorder=5 if best else 1,
                         label=f'{fit["label"]} (dAIC {fit["delta_AIC"]:.1f})' if best else None)
-            if kind == "cdf":
-                ax.set_ylim(-0.02, 1.02)
-            else:
-                ax.set_yscale("log")
-            ax.set_xlabel("dwell time (as in the histogram files)")
-            ax.set_ylabel(YLABEL[kind])
-            ax.set_title(f"{dttype} times, {'CDF' if kind == 'cdf' else kind}", fontsize=9)
-    axes[0, 0].legend(fontsize=7, frameon=False)
-    fig.suptitle(f"DWELL-TIME FITS. {title}: data and models (grey = the other models)", fontsize=10, x=0.01, ha="left")
-    fig.tight_layout()
+            style_axis(ax, kind, dttype, "dwell time (histogram units)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 1 - (bottom + 0.55) / LETTER[1]), ncol=3,
+               fontsize=7, frameon=False)
+    page_title(fig, f"DWELL-TIME FITS. {title}: data (points, grey = 95% bootstrap) and models "
+                    f"(the three best by AIC in colour, grey = the other models)", size=8.5)
     return fig
 
 
@@ -254,10 +307,6 @@ def curve(d, col, kind):
 ARCH_ORDER = ["2none", "2gior", "3none", "3cyc", "3kp", "3hR12", "3hR23", "3hIni", "3hR12R23", "3hR12R23Ini"]
 CONFIG_ORDER = ["301", "302", "303", "401", "403", "404", "501", "504", "505"]
 PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
-# 2-state counterpart of each 3-state architecture: no hidden unit -> 2none, hidden unit -> 2gior (the only 2-state
-# hidden-unit model; its hidden regime acts on R12)
-TWO_STATE_OF = {"3none": "2none", "3cyc": "2none", "3kp": "2none", "3hR12": "2gior", "3hR23": "2gior",
-                "3hIni": "2gior", "3hR12R23": "2gior", "3hR12R23Ini": "2gior"}
 KIND_NAME = {"pdf": "PDF", "cdf": "CDF", "survival": "survival"}
 
 
@@ -274,13 +323,14 @@ def colour_map(values, order):
     return {v: PALETTE[i % len(PALETTE)] for i, v in enumerate(ordered(values, order))}
 
 
-def facet_axes(n, figsize=(15, 10.5)):
-    ncol = 4 if n > 9 else 3 if n > 4 else n
-    nrow = int(np.ceil(n / ncol))
-    fig, axes = plt.subplots(nrow, ncol, figsize=figsize, sharex=True, sharey=True, squeeze=False)
-    for ax in axes.flat[n:]:
+def facet_axes(n):
+    """Letter page with n panels, 3 per row (height = ASPECT x width)."""
+    fig = letter_page()
+    ncol = 3
+    axes, bottom = panel_grid(fig, int(np.ceil(n / ncol)), ncol, top=0.85, left=0.75, right=0.65, wgap=0.35, hgap=0.42)
+    for ax in axes[n:]:
         ax.set_axis_off()
-    return fig, list(axes.flat)
+    return fig, axes[:n], bottom
 
 
 def summary_frame(group, dists, dttype):
@@ -295,30 +345,31 @@ def summary_frame(group, dists, dttype):
     return out
 
 
-def finish_summary(fig, axes, kind, dttype, handles, title, what, xmax):
-    for ax in axes:
-        if not ax.axison:
-            continue
+def finish_summary(fig, axes, bottom, kind, dttype, handles, title, what, xmax):
+    for i, ax in enumerate(axes):
         if kind == "cdf":
             ax.set_ylim(-0.02, 1.02)
         else:
             ax.set_yscale("log")
         ax.set_xlim(0, 1.03 * xmax)
-        ax.tick_params(labelsize=7)
-    ncol = fig.axes[0].get_subplotspec().get_gridspec().ncols
-    for i, ax in enumerate(axes):
-        if ax.axison:
-            ax.tick_params(labelbottom=True)
-            i % ncol == 0 and ax.set_ylabel(YLABEL[kind], fontsize=7)
-            ax.set_xlabel("dwell time (histogram units)", fontsize=7)
-    fig.legend(handles=handles, loc="lower center", ncol=min(len(handles), 12), fontsize=8, frameon=False)
-    fig.suptitle(f"DWELL-TIME FITS. {title}: {dttype} times, {KIND_NAME[kind]}. {what}", fontsize=10, x=0.01, ha="left")
-    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+        ax.tick_params(labelsize=6.5)
+        if i + 3 >= len(axes):                      # bottom panel of its column
+            ax.set_xlabel("dwell time (histogram units)", fontsize=6.5)
+        if i % 3 == 0:
+            ax.set_ylabel(YLABEL[kind], fontsize=6.5)
+    ylims = [ax.get_ylim() for ax in axes]
+    lo, hi = min(l for l, _ in ylims), max(h for _, h in ylims)
+    for ax in axes:
+        ax.set_ylim(lo, hi)
+    bottom_legend(fig, handles, bottom + 0.38, ncol=7)
+    page_title(fig, f"DWELL-TIME FITS. {title}: {dttype} times, {KIND_NAME[kind]}\n{what}; data = points, "
+                    f"grey band = 95% bootstrap (dwells)", size=8.5)
     return fig
 
 
-def data_handle():
-    return plt.Line2D([], [], ls="none", marker="o", ms=3, color=DATA, label="data")
+def data_handles():
+    return [plt.Line2D([], [], ls="none", marker="o", ms=3, color=DATA, label="data"),
+            matplotlib.patches.Patch(color=DATA, alpha=0.18, lw=0, label="data, 95% bootstrap")]
 
 
 def facet_page(rows, kind, dttype, title, by):
@@ -326,62 +377,31 @@ def facet_page(rows, kind, dttype, title, by):
     panel_of, colour_of = (0, 1) if by == "arch" else (1, 0)
     panels = ordered({r[panel_of] for r in rows}, ARCH_ORDER if by == "arch" else CONFIG_ORDER)
     colours = colour_map({r[colour_of] for r in rows}, CONFIG_ORDER if by == "arch" else ARCH_ORDER)
-    fig, axes = facet_axes(len(panels))
+    fig, axes, bottom = facet_axes(len(panels))
     xmax = max(xmax_of(d["time"].to_numpy(), d["data"].to_numpy(), d["model"].to_numpy()) for *_, d in rows)
     for ax, p in zip(axes, panels):
         sel = [r for r in rows if r[panel_of] == p]
         d0 = sel[0][3]
-        ax.plot(d0["time"], curve(d0, "data", kind), "o", ms=2.2, color=DATA, zorder=10)
+        draw_exp_band(ax, d0["time"].to_numpy(), d0, "data", kind, None)
+        ax.plot(d0["time"], curve(d0, "data", kind), "o", ms=1.8, color=DATA, zorder=10)
         for r in sel:
-            ax.plot(r[3]["time"], curve(r[3], "model", kind), color=colours[r[colour_of]], lw=1.2)
-        ax.set_title(p if by == "arch" else f"reporter configuration {p}", fontsize=9)
-    handles = [data_handle()] + [plt.Line2D([], [], color=c, lw=1.5, label=k) for k, c in colours.items()]
+            ax.plot(r[3]["time"], curve(r[3], "model", kind), color=colours[r[colour_of]], lw=1.0)
+        ax.set_title(p if by == "arch" else f"reporter configuration {p}", fontsize=8)
+    handles = data_handles() + [plt.Line2D([], [], color=c, lw=1.5, label=k) for k, c in colours.items()]
     what = ("panels = promoter architecture, colour = reporter configuration (R S insertstep)" if by == "arch" else
             "panels = reporter configuration (R S insertstep), colour = promoter architecture")
-    return finish_summary(fig, axes, kind, dttype, handles, title, what, xmax)
-
-
-def two_vs_three_page(rows, kind, dttype, title):
-    """One panel per 3-state architecture with its 2-state counterpart (TWO_STATE_OF); colour = reporter
-    configuration, marker = 2-state (open circle, dashed) or 3-state (filled triangle, solid)."""
-    archs = {r[0] for r in rows}
-    panels = [a for a in ordered(archs, ARCH_ORDER) if a in TWO_STATE_OF and TWO_STATE_OF[a] in archs]
-    if not panels:
-        return None
-    colours = colour_map({r[1] for r in rows}, CONFIG_ORDER)
-    fig, axes = facet_axes(len(panels))
-    xmax = max(xmax_of(d["time"].to_numpy(), d["data"].to_numpy(), d["model"].to_numpy()) for *_, d in rows)
-    for ax, a3 in zip(axes, panels):
-        a2 = TWO_STATE_OF[a3]
-        sel = [r for r in rows if r[0] in (a2, a3)]
-        d0 = sel[0][3]
-        ax.plot(d0["time"], curve(d0, "data", kind), "o", ms=2.2, color=DATA, zorder=10)
-        for a, c, _, d in sel:
-            three = a == a3
-            n = len(d)
-            ax.plot(d["time"], curve(d, "model", kind), color=colours[c], lw=1.1, ls="-" if three else "--",
-                    marker="^" if three else "o", ms=3.5, mfc=colours[c] if three else "white",
-                    markevery=max(1, n // 12), zorder=3 if three else 2)
-        ax.set_title(f"{a2} vs {a3}", fontsize=9)
-    handles = ([data_handle()] + [plt.Line2D([], [], color=c, lw=1.5, label=k) for k, c in colours.items()] +
-               [plt.Line2D([], [], color="black", ls="--", marker="o", mfc="white", ms=4, label="2-state"),
-                plt.Line2D([], [], color="black", ls="-", marker="^", ms=4, label="3-state")])
-    return finish_summary(fig, axes, kind, dttype, handles, title,
-                          "2-state vs 3-state models per architecture; colour = reporter configuration", xmax)
+    return finish_summary(fig, axes, bottom, kind, dttype, handles, title, what, xmax)
 
 
 def summary_pages(group, dists, title):
-    """Per ON / OFF and per PDF / CDF / survival: by architecture, by reporter configuration, 2- vs 3-state."""
+    """Per ON / OFF and per CDF / survival: panels by architecture, then by reporter configuration."""
     for dttype in ["ON", "OFF"]:
         rows = summary_frame(group, dists, dttype)
         if not rows:
             continue
-        for kind in KINDS:
+        for kind in SUMMARY_KINDS:
             yield facet_page(rows, kind, dttype, title, "arch")
             yield facet_page(rows, kind, dttype, title, "config")
-            fig = two_vs_three_page(rows, kind, dttype, title)
-            if fig is not None:
-                yield fig
 
 
 # ------------------------------------------------------------------------------------------------
@@ -402,26 +422,29 @@ def short_folder(folder):
 
 
 def model_pages(blocks, draw, suptitle, nrows=2):
-    """blocks: list of (block title, payload); two per page. draw(axes nrows x 3, payload) fills one block. Yields
-    one figure per page (saved and closed by the caller before the next is drawn)."""
-    for start in range(0, len(blocks), 2):
-        fig = plt.figure(figsize=(11, 13.5 if nrows == 2 else 19.5))
-        head, *subs = fig.subfigures(3, 1, height_ratios=[0.035, 1, 1], hspace=0.02)
-        head.text(0.01, 0.5, suptitle, fontsize=9, ha="left", va="center", color="#444444")
-        for j, sub in enumerate(subs):
+    """blocks: list of (block title, payload). draw(axes nrows x 3, payload) fills one block. Letter pages: two
+    blocks per page for nrows = 2 (dwell fits), one for nrows = 3 (trace fits). Yields one figure per page (saved and
+    closed by the caller before the next is drawn)."""
+    per_page = 2 if nrows == 2 else 1
+    for start in range(0, len(blocks), per_page):
+        fig = letter_page()
+        page_title(fig, suptitle, y=0.25, size=7, color="#444444")
+        top = 0.75
+        for j in range(per_page):
             if start + j >= len(blocks):
-                sub.set_facecolor("none")
-                continue
+                break
             title, payload = blocks[start + j]
-            axes = sub.subplots(nrows, 3)
+            fig.text(0.5 / LETTER[0], 1 - top / LETTER[1], title, fontsize=7, ha="left", va="top", family="monospace")
+            ntitle = title.count("\n") + 1
+            pw = 1.85 if nrows == 2 else 2.1
+            axes, bottom = panel_grid(fig, nrows, 3, top=top + 0.13 * ntitle + 0.25, left=(LETTER[0] - 3 * pw - 1.2) / 2,
+                                      wgap=0.6, hgap=0.62, width=pw)
+            axes = np.array(axes).reshape(nrows, 3)
             draw(axes, payload)
-            sub.suptitle(title, fontsize=9, x=0.01, ha="left", family="monospace")
             handles, labels = axes[0, 0].get_legend_handles_labels()
-            # legend below the block, so it never collides with the (long) block title
-            sub.legend(handles, labels, loc="lower center", fontsize=7.5, frameon=False, ncol=4,
-                       bbox_to_anchor=(0.5, 0.0))
-            sub.subplots_adjust(left=0.08, right=0.98, top=0.88 if nrows == 2 else 0.875,
-                                bottom=0.13 if nrows == 2 else 0.09, hspace=0.42 if nrows == 2 else 0.5, wspace=0.28)
+            fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 1 - (bottom + 0.38) / LETTER[1]),
+                       fontsize=6.5, frameon=False, ncol=4)
+            top = bottom + 0.65
         yield fig
 
 
@@ -430,10 +453,10 @@ def style_axis(ax, kind, dttype, xlabel):
         ax.set_yscale("log")
     else:
         ax.set_ylim(-0.02, 1.02)
-    ax.set_title(f"{dttype}, {kind.upper() if kind != 'survival' else 'survival'}", fontsize=8)
-    ax.set_xlabel(xlabel, fontsize=7)
-    ax.set_ylabel(YLABEL[kind], fontsize=7)
-    ax.tick_params(labelsize=7)
+    ax.set_title(f"{dttype}, {kind.upper() if kind != 'survival' else 'survival'}", fontsize=7.5)
+    ax.set_xlabel(xlabel, fontsize=6.5)
+    ax.set_ylabel(YLABEL[kind], fontsize=6.5)
+    ax.tick_params(labelsize=6.5)
 
 
 def xmax_of(t, *pdfs):
@@ -567,9 +590,9 @@ def draw_acf_row(axes, acf):
         ax.axhline(0, color="#999999", lw=0.5, zorder=0)
         ax.set_xscale("log")
         ax.set_title(f"autocorrelation, {name}", fontsize=8)
-        ax.set_xlabel("lag (min)", fontsize=7)
-        ax.set_ylabel("G(tau)", fontsize=7)
-        ax.tick_params(labelsize=7)
+        ax.set_xlabel("lag (min)", fontsize=6.5)
+        ax.set_ylabel("G(tau)", fontsize=6.5)
+        ax.tick_params(labelsize=6.5)
 
 
 def draw_trace_block(axes, payload):
@@ -635,25 +658,20 @@ def trace_model_pages(group, dists, title, acfs):
 
 
 def trace_ranking_page(group, title):
-    n = len(group)
-    fig, ax = plt.subplots(figsize=(14, max(3.0, 0.32 * n + 1.8)))
     texts = []
     for _, r in group.iterrows():
-        texts.append(f'dAIC_sim {fmt(r["delta_AIC_sim"], "8.1f")}   LL/ev {fmt(r["LL_per_event"], "6.3f")}   '
-                     f'p_KS {fmt(r["p_KS_ON"], ".2f")}/{fmt(r["p_KS_OFF"], ".2f")}   '
-                     f'p_LL {fmt(r["p_LL_ON"], ".2f")}/{fmt(r["p_LL_OFF"], ".2f")}   '
-                     f'cov {fmt(r["coverage_ON"], ".2f")}/{fmt(r["coverage_OFF"], ".2f")}   '
-                     f'trace dAIC {fmt(r["trace_delta_AIC"], "8.1f")}   k {fmt(r["n_params"], ".0f")}   '
-                     f'events {fmt(r["events_ON_exp"], ".0f")}/{fmt(r["events_OFF_exp"], ".0f")}')
-    bar_ranking(ax, group["model"], group["delta_AIC_sim"].to_numpy(), texts,
-                "delta AIC_sim + 1 (log scale; dotted = 2, dashed = 10)")
-    ax.set_title(f"TRACE FITS. {title}: models ranked by AIC_sim (decoded experimental dwells under the pooled "
-                 f"simulated reporter counts); pairs are ON/OFF", fontsize=10, loc="left")
-    h = fig.get_size_inches()[1]
-    fig.text(0.01, 0.15 / h, "Each model decodes the experimental traces itself, so the experimental dwells (events) can "
-             "differ between models. p_KS / p_LL >= 1/(1 + simulations).", fontsize=7, color="#444444")
-    fig.subplots_adjust(left=0.12, right=0.36, bottom=0.85 / h, top=1 - 0.45 / h)
-    return fig
+        texts.append(f'dAICsim {fmt(r["delta_AIC_sim"], "7.1f")}  LL/ev {fmt(r["LL_per_event"], "6.3f")}  '
+                     f'pKS {fmt(r["p_KS_ON"], ".2f")}/{fmt(r["p_KS_OFF"], ".2f")}  '
+                     f'pLL {fmt(r["p_LL_ON"], ".2f")}/{fmt(r["p_LL_OFF"], ".2f")}  '
+                     f'cov {fmt(r["coverage_ON"], ".2f")}/{fmt(r["coverage_OFF"], ".2f")}  '
+                     f'trace dAIC {fmt(r["trace_delta_AIC"], "7.1f")}  k {fmt(r["n_params"], ".0f")}  '
+                     f'ev {fmt(r["events_ON_exp"], ".0f")}/{fmt(r["events_OFF_exp"], ".0f")}')
+    yield from ranking_pages(group["model"], group["delta_AIC_sim"].to_numpy(), texts,
+                             "delta AIC_sim + 1 (log; dotted = 2, dashed = 10)",
+                             f"TRACE FITS. {title}: models ranked by AIC_sim (decoded experimental dwells under the "
+                             f"pooled simulated reporter counts); pairs are ON/OFF",
+                             note="Each model decodes the experimental traces itself, so the experimental dwells "
+                                  "(events) can differ between models. p_KS / p_LL >= 1/(1 + simulations).")
 
 
 # ------------------------------------------------------------------------------------------------
@@ -669,7 +687,7 @@ def dwell_report(paths, out):
     with PdfPages(pdf_path) as pdf:
         for _, group in fits.groupby("data", sort=False):
             title = title_of(group)
-            for figure in itertools.chain([ranking_page(group, title), distribution_page(group, dists, title)],
+            for figure in itertools.chain(ranking_page(group, title), [distribution_page(group, dists, title)],
                                           summary_pages(group, dists, title), dwell_model_pages(group, dists, title)):
                 pdf.savefig(figure)
                 plt.close(figure)
@@ -699,7 +717,7 @@ def trace_report(dirs, out):
     with PdfPages(pdf_path) as pdf:
         for (folder, dataset), group in fits.groupby(["folder", "dataset"], sort=False):
             title = f"{short_folder(folder)}, {dataset}"
-            for figure in itertools.chain([trace_ranking_page(group, title)], trace_model_pages(group, dists, title, acfs)):
+            for figure in itertools.chain(trace_ranking_page(group, title), trace_model_pages(group, dists, title, acfs)):
                 pdf.savefig(figure)
                 plt.close(figure)
     print(f"wrote {pdf_path} and {with_suffix(out, 'tracefits_model_ranking', '.csv')}")
